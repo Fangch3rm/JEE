@@ -18,14 +18,16 @@ public final class InterviewService implements InterviewRecords {
     private final InterviewCatalog catalog;
     private final SpeechTranscriber speech;
     private final ProjectDeepDive projects;
+    private final SpeechRhythmAnalyzer rhythm;
     private final Clock clock;
 
     public InterviewService(SqlInterviewStore store, InterviewCatalog catalog, SpeechTranscriber speech,
-                     ProjectDeepDive projects, Clock clock) {
+                     ProjectDeepDive projects, SpeechRhythmAnalyzer rhythm, Clock clock) {
         this.store = store;
         this.catalog = catalog;
         this.speech = speech;
         this.projects = projects;
+        this.rhythm = rhythm;
         this.clock = clock;
     }
 
@@ -62,7 +64,7 @@ public final class InterviewService implements InterviewRecords {
                         List.of("项目目标", "本人职责", "技术选择与结果")),
                 new InterviewSession.Question(Stage.TECHNICAL, technical.id(), technical.categoryId(), technical.topic(), technical.text(),
                         technical.referencePoints()));
-        session.show(session.questions.get(0), false);
+        session.show(session.questions.get(0), false, session.createdAt);
         store.insert(session);
         return view(session);
     }
@@ -145,6 +147,7 @@ public final class InterviewService implements InterviewRecords {
                     var turn = current.current();
                     turn.transcript = transcript;
                     turn.status = transcript.isEmpty() ? NO_ANSWER : TRANSCRIBED;
+                    turn.rhythm = rhythm.analyze(audio.bytes(), audio.mediaType(), turn.shownAt, turn.startedAt, transcript);
                     if (turn.question.stage() == Stage.PROJECT && !turn.followUp && !turn.timedOut
                             && turn.status == TRANSCRIBED && current.endAfterUpload == null
                             && current.remainingMillis >= ProjectQuestions.MIN_FOLLOW_UP_MILLIS) {
@@ -172,7 +175,7 @@ public final class InterviewService implements InterviewRecords {
             if (isCurrent(session, turnId, NEEDS_FOLLOW_UP)) {
                 if (question.isPresent()) {
                     session.show(new InterviewSession.Question(Stage.PROJECT, null, null, null, question.get(),
-                            List.of("针对问题说明本人采取的做法与依据")), true);
+                            List.of("针对问题说明本人采取的做法与依据")), true, clock.millis());
                 } else {
                     session.advance(clock.millis());
                 }
@@ -202,7 +205,7 @@ public final class InterviewService implements InterviewRecords {
                         session.questions.size() + (int) session.turns.stream().filter(turn -> turn.followUp).count(),
                         session.turns.stream().map(turn -> new Answer(turn.id, turn.question.stage(), turn.followUp,
                                 turn.question.id(), turn.question.categoryId(), turn.question.topic(), turn.question.text(), turn.question.referencePoints(),
-                                turn.transcript, turn.usedMillis, turn.timedOut, turn.audioAvailable, turn.status))
+                                turn.transcript, turn.usedMillis, turn.timedOut, turn.audioAvailable, turn.status, turn.rhythm))
                                 .toList()));
     }
 
@@ -225,7 +228,7 @@ public final class InterviewService implements InterviewRecords {
         return new View(session.id, session.state, session.roleId, session.projectId, session.questionIndex + 1,
                 session.questions.size(), left, now, session.endReason,
                 session.state == ENDED ? null : new Prompt(turn.id, turn.question.stage(),
-                        session.state == READY ? null : turn.question.text(), turn.followUp, turn.deadlineAt, turn.uploadBy));
+                        turn.question.text(), turn.followUp, turn.deadlineAt, turn.uploadBy));
     }
 
     public record Options(List<InterviewCatalog.Role> roles, List<InterviewCatalog.ProjectOption> projects, boolean asrReady, boolean modelReady) {}

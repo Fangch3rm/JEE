@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElButton } from 'element-plus'
 import PrivateAudio from '../../components/PrivateAudio.vue'
+import { toPcmWav } from './wav.js'
 
 const props = defineProps({ src: String, disabled: Boolean })
 const emit = defineEmits(['recorded', 'clear', 'state'])
@@ -18,7 +19,6 @@ let timer
 let startedAt
 let disposed = false
 const formats = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm']
-const extensions = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' }
 
 function setPhase(value) {
   phase.value = value
@@ -60,20 +60,27 @@ async function start() {
     const chunks = []
     current.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data) }
     current.onerror = () => { error.value = '录音中断，将尝试保留已录片段。'; void stop() }
-    current.onstop = () => {
+    current.onstop = async () => {
       release()
       recorder = null
       if (!disposed) {
+        setPhase('stopping')
         elapsed.value = Math.max(0, performance.now() - startedAt)
-        const type = current.mimeType || mimeType
-        const file = new File(chunks, 'answer.' + extensions[type.split(';')[0]], { type })
-        if (file.size) {
-          localUrl.value = URL.createObjectURL(file)
-          emit('recorded', { file, durationMs: elapsed.value })
-        } else {
-          error.value = '没有录到可用音频，请重录或使用文字作答。'
+        try {
+          const source = new Blob(chunks, { type: current.mimeType || mimeType })
+          const wav = await toPcmWav(source)
+          const file = new File([wav], 'answer.wav', { type: 'audio/wav' })
+          if (!disposed && file.size) {
+            localUrl.value = URL.createObjectURL(file)
+            emit('recorded', { file, durationMs: elapsed.value })
+          } else if (!disposed) {
+            error.value = '没有录到可用音频，请重录或使用文字作答。'
+          }
+        } catch (failure) {
+          if (!disposed) error.value = failure.message || '录音转换失败，请重试。'
+        } finally {
+          if (!disposed) setPhase('idle')
         }
-        setPhase('idle')
       }
       resolveStop?.()
       stopping = null

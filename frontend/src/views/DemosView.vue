@@ -55,9 +55,9 @@ onMounted(async()=>{
       <div class="eyebrow">CASE NOTES</div><h2>{{detail.title}}</h2><p class="muted">{{detail.sourceNote}}</p>
       <article v-for="stage in detail.stages" :key="stage.id" class="demo-stage">
         <h3>{{stage.sortOrder}}. {{stage.title}}</h3><p><strong>面试官：</strong>{{stage.interviewerQuestion}}</p><p><strong>示范回答：</strong>{{stage.sampleAnswer}}</p>
-        <p v-if="stage.followUp"><strong>追问：</strong>{{stage.followUp}}</p><p><strong>解读：</strong>{{stage.explanation}}</p>
+        <p v-if="stage.followUp"><strong>追问：</strong>{{stage.followUp}}</p><p><strong>讲解：</strong>{{stage.explanation}}</p>
       </article>
-      <RouterLink to="/training" class="inline-link">用自己选的题练一次 →</RouterLink>
+      <RouterLink to="/training" class="inline-link">开始普通训练 →</RouterLink>
     </section>
   </main>
 </template>

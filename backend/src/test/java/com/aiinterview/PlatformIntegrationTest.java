@@ -9,6 +9,8 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.time.*;
 import java.util.List;
 import java.util.Map;
@@ -71,7 +73,7 @@ class PlatformIntegrationTest {
         properties.add("spring.sql.init.mode", () -> "never");
     }
 
-    @Test void teachingContentIsOptInDoesNotOverwriteAndKeepsDemosInDraft() throws Exception {
+    @Test void teachingContentIsOptInDoesNotOverwriteAndPublishesDemos() throws Exception {
         var student = actor(false);
         var admin = actor(true);
         String endpoint = "/api/admin/content/teaching-content";
@@ -86,7 +88,7 @@ class PlatformIntegrationTest {
         assertThat(imported.path("jobs").asInt()).isEqualTo(2);
         assertThat(imported.path("categories").asInt()).isEqualTo(4);
         assertThat(imported.path("questions").asInt()).isEqualTo(8);
-        assertThat(imported.path("drafts").asInt()).isEqualTo(2);
+        assertThat(imported.path("publishedDemos").asInt()).isEqualTo(2);
         var repeat = good(post(endpoint), admin, null);
         assertThat(repeat.path("jobs").asInt()).isZero();
         assertThat(repeat.path("skippedJobs").asInt()).isEqualTo(2);
@@ -99,9 +101,15 @@ class PlatformIntegrationTest {
         assertThat(questions).hasSize(4);
         for (var question : questions) assertThat(question.has("referencePoints")).isFalse();
         var demos = good(get("/api/content/demos").param("jobId", jobId), student, null);
-        assertThat(demos.path("total").asInt()).isZero();
-        var drafts = good(get("/api/admin/content/demos").param("jobId", jobId), admin, null);
-        assertThat(drafts.at("/records/0/status").asText()).isEqualTo("DRAFT");
+        assertThat(demos.path("total").asInt()).isEqualTo(1);
+        var publicDemo = good(get("/api/content/demos/{id}", demos.at("/records/0/id").asLong()), student, null);
+        assertThat(publicDemo.path("sourceNote").asText()).contains("虚构教学案例", "不代表唯一方案");
+        assertThat(publicDemo.path("stages")).hasSize(6);
+        assertThat(publicDemo.at("/stages/2/sampleAnswer").asText()).contains("我负责选课接口");
+        publicDemo.path("stages").forEach(stage -> assertThat(stage.path("explanation").asText())
+                .contains("回答结构：", "为什么这样回答："));
+        var published = good(get("/api/admin/content/demos").param("jobId", jobId), admin, null);
+        assertThat(published.at("/records/0/status").asText()).isEqualTo("PUBLISHED");
     }
 
     @Test void sharedContentTrainingHistoryAndRetrainPreserveOwnershipAndSnapshots() throws Exception {
@@ -196,7 +204,7 @@ class PlatformIntegrationTest {
         var options = good(get(root + "/options"), student, null);
         assertThat(options.at("/projects/0/id").asText()).isEqualTo(project);
         JsonNode session = parse(send(post(root), student, request).andExpect(status().isCreated()));
-        assertThat(session.at("/turn/text").isNull()).isTrue();
+        assertThat(session.at("/turn/text").asText()).contains("自我介绍");
         String sessionId = session.path("id").asText(), path = root + "/" + sessionId;
         send(get(path), outsider, null).andExpect(status().isNotFound());
         String introId = session.at("/turn/id").asText(), intro = path + "/turns/" + introId;
@@ -220,6 +228,8 @@ class PlatformIntegrationTest {
         var report = waitForReport(student, reportPath);
         assertThat(report.path("answers")).hasSize(4);
         assertThat(report.at("/answers/0/timedOut").asBoolean()).isTrue();
+        assertThat(report.at("/answers/0/rhythm/available").asBoolean()).isTrue();
+        assertThat(report.at("/answers/0/rhythm/recordingMs").asLong()).isEqualTo(1_000);
         assertThat(report.at("/answers/3/question").asText()).isEqualTo("原题干");
         String playback = reportPath + "/audio/" + introId;
         send(get(playback), outsider, null).andExpect(status().isNotFound());
@@ -353,7 +363,20 @@ class PlatformIntegrationTest {
     }
 
     private MockMultipartFile audio(String part, byte[] value) { return new MockMultipartFile(part, "sample.wav", "audio/wav", value); }
-    private byte[] wav(byte tail) { return new byte[]{'R','I','F','F', 0, 0, 0, 0, 'W','A','V','E', tail}; }
+    private byte[] wav(byte tail) {
+        int samples = 16_000;
+        ByteBuffer output = ByteBuffer.allocate(44 + samples * 2).order(ByteOrder.LITTLE_ENDIAN);
+        output.put((byte) 'R').put((byte) 'I').put((byte) 'F').put((byte) 'F');
+        output.putInt(36 + samples * 2);
+        output.put((byte) 'W').put((byte) 'A').put((byte) 'V').put((byte) 'E');
+        output.put((byte) 'f').put((byte) 'm').put((byte) 't').put((byte) ' ');
+        output.putInt(16).putShort((short) 1).putShort((short) 1).putInt(16_000).putInt(32_000)
+                .putShort((short) 2).putShort((short) 16);
+        output.put((byte) 'd').put((byte) 'a').put((byte) 't').put((byte) 'a').putInt(samples * 2);
+        short amplitude = (short) (tail == 0 ? 1 : 6_000);
+        for (int index = 0; index < samples; index++) output.putShort(amplitude);
+        return output.array();
+    }
     private record Contents(long job, long category, long primary, long similar) {}
 
     @TestConfiguration

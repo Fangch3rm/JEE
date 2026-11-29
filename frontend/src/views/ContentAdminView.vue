@@ -88,13 +88,13 @@ async function toggle(item,publish=false){
 async function installTeachingContent(){
   if(importing.value)return
   try{
-    await ElMessageBox.confirm('导入后，测试岗位和题目立即对学生可见，典型示范仍需审核发布。同名岗位会跳过，不覆盖已有内容。','导入测试题库',{confirmButtonText:'确认导入',cancelButtonText:'取消',type:'warning'})
+    await ElMessageBox.confirm('导入后，测试岗位、题目和两份明确标注为虚构的典型示范会对学生开放。同名测试岗位会跳过，不覆盖已有内容。','导入测试题库',{confirmButtonText:'导入并发布',cancelButtonText:'取消',type:'warning'})
   }catch{return}
   importing.value=true;importResult.value=''
   try{
     const result=await moduleRequest('POST','/admin/content/teaching-content')
     importResult.value=result.jobs
-      ? `已导入 ${result.jobs} 个岗位、${result.categories} 个分类和 ${result.questions} 道题；${result.drafts} 份示范待发布。`
+      ? `已导入 ${result.jobs} 个岗位、${result.categories} 个分类和 ${result.questions} 道题，并发布 ${result.publishedDemos} 份典型示范。`
       : '测试岗位已存在，没有修改已有内容。'
     if(result.jobs&&result.skippedJobs)importResult.value+=` 跳过 ${result.skippedJobs} 个同名岗位。`
     if(result.jobs)await load()
@@ -111,7 +111,7 @@ onMounted(load)
     <section class="surface admin-content" v-loading="busy">
       <el-tabs v-model="tab" aria-label="管理类别"><el-tab-pane v-for="[key,label] in Object.entries(labels)" :key="key" :label="label" :name="key"/></el-tabs>
       <aside v-if="tab==='jobs'" class="teaching-kit" aria-label="初次配置">
-        <div><span class="eyebrow">初次配置</span><h2>用测试题库跑通训练</h2><p>包含 Java 后端、Web 前端两套虚构教学内容。导入的岗位带「测试」标记，示范默认保持草稿。</p></div>
+        <div><span class="eyebrow">初次配置</span><h2>用测试题库跑通训练</h2><p>包含 Java 后端、Web 前端两套虚构教学内容。岗位带「测试」标记；两份教学示范会同步发布，也可随时在下方撤回和编辑。</p></div>
         <el-button plain :loading="importing" @click="installTeachingContent">导入测试题库</el-button>
         <p v-if="importResult" class="teaching-result" role="status">{{importResult}}</p>
       </aside>

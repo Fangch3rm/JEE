@@ -8,6 +8,7 @@ import com.aiinterview.formal.service.ModelClient;
 import com.aiinterview.formal.service.ProjectDeepDive;
 import com.aiinterview.formal.service.ProjectQuestions;
 import com.aiinterview.formal.service.SpeechTranscriber;
+import com.aiinterview.formal.service.SpeechRhythmAnalyzer;
 import com.aiinterview.report.domain.SessionCompleted;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
@@ -42,6 +43,6 @@ public class FormalInterviewModule {
                                             ObjectProvider<Clock> clock, ApplicationEventPublisher events) {
         return new InterviewService(new SqlInterviewStore(dataSource, json,
                 (owner, id) -> events.publishEvent(new SessionCompleted(owner, id.toString())), null), catalog, speech, projects,
-                clock.getIfAvailable(Clock::systemUTC));
+                new SpeechRhythmAnalyzer(), clock.getIfAvailable(Clock::systemUTC));
     }
 }

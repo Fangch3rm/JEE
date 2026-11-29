@@ -20,7 +20,7 @@ public interface InterviewRecords {
 
     record Answer(UUID turnId, Stage stage, boolean followUp, Long questionId, Long categoryId, String topic, String question,
                   List<String> referencePoints, String transcript, long usedMillis, boolean timedOut,
-                  boolean audioAvailable, AnswerStatus status) {}
+                  boolean audioAvailable, AnswerStatus status, SpeechRhythm rhythm) {}
 
     record Audio(String mediaType, byte[] bytes) {
         public static final int MAX_BYTES = 8 * 1024 * 1024;

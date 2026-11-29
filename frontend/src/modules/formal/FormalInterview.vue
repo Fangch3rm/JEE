@@ -4,6 +4,7 @@ import { ElAlert, ElButton, ElOption, ElSelect } from 'element-plus'
 import { useRoute } from 'vue-router'
 import { useAuth } from '../../stores/auth'
 import { createFormalApi } from './formalApi.js'
+import { toPcmWav } from '../voice/wav.js'
 
 const route = useRoute()
 const auth = useAuth()
@@ -21,6 +22,7 @@ const now = ref(Date.now())
 let clockOffset = 0
 let stream
 let recorder
+let recordingReady = Promise.resolve()
 let interval
 
 const stages = { INTRODUCTION: '自我介绍', PROJECT: '项目深挖', TECHNICAL: '技术问答' }
@@ -120,17 +122,24 @@ function startRecording() {
       recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 })
       const chunks = []
       const activeRecorder = recorder
+      let resolveRecordingReady
+      const currentRecordingReady = new Promise((resolve) => { resolveRecordingReady = resolve })
+      recordingReady = currentRecordingReady
       recorder.ondataavailable = (event) => {
         if (event.data.size) chunks.push(event.data)
       }
-      recorder.onstop = () => {
-        pending.value = {
-          id,
-          turnId: turn.id,
-          blob: new Blob(chunks, { type: activeRecorder.mimeType || mimeType }),
-          finish: pending.value?.finish ?? false,
+      recorder.onstop = async () => {
+        try {
+          const source = new Blob(chunks, { type: activeRecorder.mimeType || mimeType })
+          const blob = await toPcmWav(source)
+          pending.value = { id, turnId: turn.id, blob, finish: pending.value?.finish ?? false }
+        } catch (failure) {
+          error.value = failure.message || '录音转换失败。可以重录，或将本场标记为技术中断。'
+        } finally {
+          releaseMicrophone()
+          resolveRecordingReady()
+          if (recordingReady === currentRecordingReady) recordingReady = Promise.resolve()
         }
-        releaseMicrophone()
       }
       recorder.onerror = () => {
         error.value = '录音设备异常。可以保存已有录音，或将本场标记为技术中断。'
@@ -174,13 +183,11 @@ function submitRecording(finish = false) {
   return perform(async () => {
     const { id, turn } = session.value
     pending.value = { id, turnId: turn.id, blob: null, finish }
-    const stopped = new Promise((resolve) => {
-      recorder.addEventListener('stop', resolve, { once: true })
-      recorder.stop()
-      recording.value = false
-    })
+    const conversion = recordingReady
+    recorder.stop()
+    recording.value = false
     const freeze = api.stop(id, turn.id, finish).then(sync)
-    await Promise.all([stopped, freeze])
+    await Promise.all([conversion, freeze])
     await uploadPending(true)
   })
 }
@@ -220,7 +227,7 @@ onUnmounted(() => {
     <header class="page-heading">
       <div class="eyebrow">TIMED INTERVIEW</div>
       <h1>正式模拟面试</h1>
-      <p>请使用麦克风作答。整场按有效作答时间计时，提交后的首次录音会保留。</p>
+      <p>题目会先展示，思考后再开始录音。整场按有效作答时间计时，提交后的首次录音会保留。</p>
     </header>
     <ElAlert v-if="error" type="error" :title="error" :closable="false" show-icon />
     <section v-if="!session" class="card" aria-label="面试设置">
@@ -269,6 +276,7 @@ onUnmounted(() => {
         <span>整场剩余 {{ Math.ceil(totalRemaining / 1000) }} 秒</span>
       </div>
       <h2>{{ session.turn.text || '开始录音后显示本题' }}</h2>
+      <p v-if="session.state === 'READY'" class="muted">题目已展示。准备好后开始录音，系统会在报告中分析本题的答题节奏。</p>
       <p v-if="recording" class="recording" role="status">录音中 · 本题余 {{ Math.ceil(remaining / 1000) }} 秒</p>
       <p v-else-if="busy" class="muted" role="status">正在处理，请稍候。</p>
       <p v-else-if="pending?.blob?.size" class="muted">录音已保留在本页，可以重试上传。</p>

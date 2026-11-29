@@ -7,7 +7,9 @@ import PrivateAudio from '../components/PrivateAudio.vue'
 
 type History = {sessionId:string; mode:string; endedAt:number; status:string}
 type Score = {totalScore:number; source:string; coveredPoints:string; missingPoints:string; suggestions:string}
-type Answer = {id:string; categoryId:number|null; topic:string|null; stage:string; followUp:boolean; position:number; round:number; question:string; referencePoints:string[]; text:string|null; audioId:string|null; effectiveMs:number; timedOut:boolean; status:string; evaluation:Score|null}
+type Pause = {startMs:number; endMs:number}
+type Rhythm = {available:boolean; questionToSpeechMs:number; recordingMs:number; effectiveSpeechMs:number; silenceMs:number; longPauses:Pause[]; fillerCount:number; score:number; suggestion:string}
+type Answer = {id:string; categoryId:number|null; topic:string|null; stage:string; followUp:boolean; position:number; round:number; question:string; referencePoints:string[]; text:string|null; audioId:string|null; effectiveMs:number; timedOut:boolean; status:string; rhythm:Rhythm|null; evaluation:Score|null}
 type Link = {id:string; targetSessionId:string}
 type Report = History & {endReason:string; effectiveMs:number; questionCount:number; failureReason:string|null; answers:Answer[]; retrainLinks:Link[]; summary:{totalScore:number|null; dimensionScores:Record<string,number>; summary:string; weaknessTags:string; suggestions:string; answeredCount:number}|null}
 
@@ -20,6 +22,15 @@ const states:Record<string,string>={COMPLETED:'报告已生成',FAILED:'可重�
 const stages:Record<string,string>={INTRODUCTION:'自我介绍',PROJECT:'项目深挖',TECHNICAL:'技术问答'}
 const path=`/reports/sessions/${encodeURIComponent(id)}`
 let timer:ReturnType<typeof setTimeout>|undefined, disposed=false, remainingChecks=8
+
+function rhythmTime(milliseconds:number){
+  if(milliseconds<0)return '未检测到有效表达'
+  return `${(milliseconds/1000).toFixed(1)} 秒`
+}
+
+function rhythmPause(pause:Pause){
+  return `第 ${(pause.startMs/1000).toFixed(1)} 秒至第 ${(pause.endMs/1000).toFixed(1)} 秒`
+}
 
 async function loadHistory(){
   busy.value=true; failure.value=''
@@ -75,6 +86,17 @@ onBeforeUnmount(()=>{disposed=true;if(timer)clearTimeout(timer)})
           <div class="eyebrow">{{answer.topic||stages[answer.stage]}} {{answer.followUp?'· 追问':''}} {{report.mode!=='FORMAL'&&answer.round?`· 第 ${answer.round} 轮`:''}}</div><h3>{{answer.question}}</h3>
           <p class="answer-text">{{answer.text||(answer.status==='AUDIO_ONLY'?'仅保留录音，未计分':'未作答，未计分')}}</p><p class="fine-print">{{Math.floor(answer.effectiveMs/1000)}} 秒 {{answer.timedOut?'· 已超时':''}}</p>
           <PrivateAudio v-if="answer.audioId" :path="report.mode==='FORMAL'?`${path}/audio/${answer.audioId}`:`/voice/audio/${answer.audioId}`"/>
+          <section v-if="report.mode==='FORMAL'&&answer.rhythm?.available" class="rhythm-card" aria-label="答题节奏分析">
+            <p><strong>作答节奏：{{answer.rhythm.score}} 分</strong></p>
+            <ul>
+              <li>从展示题目到开始表达：{{rhythmTime(answer.rhythm.questionToSpeechMs)}}</li>
+              <li>有效表达：{{rhythmTime(answer.rhythm.effectiveSpeechMs)}} / {{rhythmTime(answer.rhythm.recordingMs)}}</li>
+              <li v-if="answer.rhythm.longPauses.length">长停顿：{{answer.rhythm.longPauses.map(rhythmPause).join('；')}}</li>
+              <li>填充词：{{answer.rhythm.fillerCount}} 次</li>
+            </ul>
+            <p class="muted">{{answer.rhythm.suggestion}}</p>
+            <p class="fine-print">节奏数据依据录音音量活动和转写文本估算，不推断语调、情绪或心理状态。</p>
+          </section>
           <template v-if="answer.evaluation"><p><strong>{{answer.evaluation.totalScore}} 分</strong> · {{answer.evaluation.source==='AI'?'AI 评价':'规则评价'}}</p><p v-if="answer.evaluation.missingPoints" class="muted">遗漏：{{answer.evaluation.missingPoints}}</p><p>{{answer.evaluation.suggestions}}</p>
             <details v-if="answer.referencePoints.length"><summary>参考要点</summary><ul><li v-for="point in answer.referencePoints" :key="point">{{point}}</li></ul></details>
             <el-button v-if="answer.categoryId" class="retrain" :loading="retraining===answer.id" :disabled="!!retraining" @click="retrain(answer.id)">练习同类题 →</el-button>
@@ -90,5 +112,5 @@ onBeforeUnmount(()=>{disposed=true;if(timer)clearTimeout(timer)})
 <style scoped>
 .report-page{display:grid;gap:16px}.report-page .page-heading{margin-bottom:0}.report-surface{padding:clamp(16px,4vw,28px)}
 .report-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px}.report-row .el-select{width:200px}.history-row{display:flex;padding:14px 0;border-bottom:1px solid var(--line);text-decoration:none;color:inherit}.history-row:hover{color:#176959}.history-row small{display:block;color:var(--muted);margin-top:4px}
-.report-score{font-size:2.25rem}.report-score small{font-size:1rem}.score-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:16px;margin:18px 0}.score-grid strong{float:right}.score-grid .el-progress{margin-top:5px}.answer-row{padding:18px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.answer-text{white-space:pre-wrap}.retrain{margin-top:12px}
+.report-score{font-size:2.25rem}.report-score small{font-size:1rem}.score-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:16px;margin:18px 0}.score-grid strong{float:right}.score-grid .el-progress{margin-top:5px}.answer-row{padding:18px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.answer-text{white-space:pre-wrap}.rhythm-card{margin:14px 0;padding:14px 16px;border-left:4px solid #176959;background:#f3faf6}.rhythm-card p{margin:0 0 8px}.rhythm-card ul{margin:0;padding-left:20px}.rhythm-card .fine-print{margin-top:10px}.retrain{margin-top:12px}
 </style>

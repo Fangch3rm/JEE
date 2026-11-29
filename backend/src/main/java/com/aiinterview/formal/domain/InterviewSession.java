@@ -19,6 +19,7 @@ public final class InterviewSession {
         public UUID id;
         public Question question;
         public boolean followUp;
+        public long shownAt;
         public long startedAt;
         public long deadlineAt;
         public long uploadBy;
@@ -27,6 +28,7 @@ public final class InterviewSession {
         public boolean audioAvailable;
         public String transcript;
         public InterviewRecords.AnswerStatus status;
+        public SpeechRhythm rhythm;
     }
 
     public UUID id;
@@ -49,11 +51,12 @@ public final class InterviewSession {
         return turns.get(turns.size() - 1);
     }
 
-    public void show(Question question, boolean followUp) {
+    public void show(Question question, boolean followUp, long now) {
         Turn turn = new Turn();
         turn.id = UUID.randomUUID();
         turn.question = question;
         turn.followUp = followUp;
+        turn.shownAt = now;
         turns.add(turn);
         state = State.READY;
     }
@@ -94,7 +97,7 @@ public final class InterviewSession {
         } else if (++questionIndex == questions.size()) {
             end(InterviewRecords.EndReason.COMPLETED, now);
         } else {
-            show(questions.get(questionIndex), false);
+            show(questions.get(questionIndex), false, now);
         }
     }
 

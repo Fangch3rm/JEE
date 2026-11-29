@@ -1,6 +1,7 @@
 package com.aiinterview.content.service;
 
 import com.aiinterview.content.common.BusinessException;
+import com.aiinterview.content.dto.DemoStatus;
 import com.aiinterview.content.dto.Difficulty;
 import com.aiinterview.content.dto.Requests.CategoryInput;
 import com.aiinterview.content.dto.Requests.DemoInput;
@@ -35,7 +36,7 @@ public class TeachingContentService {
     int jobs = 0;
     int categories = 0;
     int questions = 0;
-    int drafts = 0;
+    int publishedDemos = 0;
     int skippedJobs = 0;
     for (var sample : bundle.jobs()) {
       var job = sample.job();
@@ -64,11 +65,12 @@ public class TeachingContentService {
         }
       }
       var demo = sample.demo();
-      content.createDemo(checked(new DemoInput(jobId, PREFIX + demo.title(), demo.introduction(),
+      var created = content.createDemo(checked(new DemoInput(jobId, PREFIX + demo.title(), demo.introduction(),
           demo.sourceNote(), demo.stages())));
-      drafts++;
+      content.setDemoStatus(created.id(), DemoStatus.PUBLISHED);
+      publishedDemos++;
     }
-    return new ImportResult(jobs, categories, questions, drafts, skippedJobs);
+    return new ImportResult(jobs, categories, questions, publishedDemos, skippedJobs);
   }
 
   private TeachingBundle load() {
@@ -84,7 +86,7 @@ public class TeachingContentService {
     return input;
   }
 
-  public record ImportResult(int jobs, int categories, int questions, int drafts, int skippedJobs) {}
+  public record ImportResult(int jobs, int categories, int questions, int publishedDemos, int skippedJobs) {}
   private record TeachingBundle(String source, List<TeachingJob> jobs) {}
   private record TeachingJob(JobInput job, List<TeachingCategory> categories, TeachingDemo demo) {}
   private record TeachingCategory(String name, String description, List<TeachingQuestion> questions) {}

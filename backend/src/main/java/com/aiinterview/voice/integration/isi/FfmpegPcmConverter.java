@@ -1,9 +1,13 @@
 package com.aiinterview.voice.integration.isi;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.Resource;
@@ -32,6 +36,10 @@ final class FfmpegPcmConverter {
     byte[] convert(Resource recording, String mediaType) {
         String demuxer = DEMUXERS.get(mediaType);
         if (demuxer == null) throw invalid("这段录音的格式不支持转写");
+        if ("audio/wav".equals(mediaType)) {
+            byte[] directPcm = readStandardPcmWav(recording);
+            if (directPcm != null) return directPcm;
+        }
         Path pcm = null;
         Process child = null;
         try {
@@ -80,5 +88,53 @@ final class FfmpegPcmConverter {
                 }
             }
         }
+    }
+
+    private byte[] readStandardPcmWav(Resource recording) {
+        try (var input = recording.getInputStream()) {
+            byte[] wav = input.readAllBytes();
+            if (wav.length < 44 || !ascii(wav, 0, "RIFF") || !ascii(wav, 8, "WAVE")) {
+                throw invalid("WAV 录音格式无效");
+            }
+            ByteBuffer data = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN);
+            int format = -1;
+            int channels = -1;
+            int sampleRate = -1;
+            int bits = -1;
+            int pcmOffset = -1;
+            int pcmLength = -1;
+            int offset = 12;
+            while (offset + 8 <= wav.length) {
+                int size = (int) Integer.toUnsignedLong(data.getInt(offset + 4));
+                long end = (long) offset + 8 + size;
+                if (end > wav.length) throw invalid("WAV 录音数据不完整");
+                if (ascii(wav, offset, "fmt ")) {
+                    if (size < 16) throw invalid("WAV 音频参数无效");
+                    format = Short.toUnsignedInt(data.getShort(offset + 8));
+                    channels = Short.toUnsignedInt(data.getShort(offset + 10));
+                    sampleRate = data.getInt(offset + 12);
+                    bits = Short.toUnsignedInt(data.getShort(offset + 22));
+                } else if (ascii(wav, offset, "data")) {
+                    pcmOffset = offset + 8;
+                    pcmLength = size;
+                }
+                offset = (int) end + (size & 1);
+            }
+            if (format != 1 || channels != 1 || sampleRate != RATE || bits != 16 || pcmOffset < 0 || pcmLength <= 0) {
+                return null;
+            }
+            if (pcmLength % 2 != 0) throw invalid("WAV PCM 数据长度无效");
+            if (pcmLength > RATE * 2L * maxSeconds) {
+                throw invalid("当前转写最多支持 " + maxSeconds + " 秒，原录音仍可回放，请缩短录音或手动填写");
+            }
+            return Arrays.copyOfRange(wav, pcmOffset, pcmOffset + pcmLength);
+        } catch (IOException error) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "WAV 录音读取失败");
+        }
+    }
+
+    private static boolean ascii(byte[] input, int offset, String value) {
+        return offset >= 0 && offset + value.length() <= input.length
+                && value.equals(new String(input, offset, value.length(), StandardCharsets.US_ASCII));
     }
 }
