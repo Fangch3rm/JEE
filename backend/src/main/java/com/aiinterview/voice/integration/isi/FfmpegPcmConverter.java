@@ -1,11 +1,14 @@
 package com.aiinterview.voice.integration.isi;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
@@ -19,7 +22,11 @@ import static com.aiinterview.common.web.ApiErrors.invalid;
 final class FfmpegPcmConverter {
     static final int RATE = 16000;
     private static final Map<String, String> DEMUXERS = Map.of(
-            "audio/webm", "matroska", "audio/ogg", "ogg", "audio/mp4", "mov", "audio/wav", "wav");
+            "audio/webm", "matroska",
+            "audio/ogg", "ogg",
+            "audio/mp4", "mov",
+            "audio/wav", "wav",
+            "audio/x-wav", "wav");
 
     private final String executable;
     private final int maxSeconds;
@@ -34,16 +41,28 @@ final class FfmpegPcmConverter {
     }
 
     byte[] convert(Resource recording, String mediaType) {
-        String demuxer = DEMUXERS.get(mediaType);
+        if (recording == null) throw invalid("请先上传录音");
+        String normalizedType = mediaType == null ? "" : mediaType.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+        String demuxer = DEMUXERS.get(normalizedType);
         if (demuxer == null) throw invalid("这段录音的格式不支持转写");
-        if ("audio/wav".equals(mediaType)) {
+        if ("audio/wav".equals(normalizedType) || "audio/x-wav".equals(normalizedType)) {
             byte[] directPcm = readStandardPcmWav(recording);
             if (directPcm != null) return directPcm;
         }
+        Path tempInput = null;
         Path pcm = null;
         Process child = null;
         try {
-            Path input = recording.getFile().toPath().toAbsolutePath();
+            Path input;
+            if (recording.isFile()) {
+                input = recording.getFile().toPath().toAbsolutePath();
+            } else {
+                tempInput = Files.createTempFile("training-asr-input-", ".audio");
+                try (InputStream stream = recording.getInputStream()) {
+                    Files.copy(stream, tempInput, StandardCopyOption.REPLACE_EXISTING);
+                }
+                input = tempInput.toAbsolutePath();
+            }
             pcm = Files.createTempFile("training-asr-", ".pcm");
             try {
                 // Decode one extra second to detect overlong recordings without sending partial answers.
@@ -80,13 +99,17 @@ final class FfmpegPcmConverter {
                     Thread.currentThread().interrupt();
                 }
             }
-            if (pcm != null) {
-                try {
-                    Files.deleteIfExists(pcm);
-                } catch (IOException error) {
-                    LoggerFactory.getLogger(FfmpegPcmConverter.class).warn("Failed to remove temporary ASR audio");
-                }
-            }
+            deleteTemp(tempInput);
+            deleteTemp(pcm);
+        }
+    }
+
+    private static void deleteTemp(Path file) {
+        if (file == null) return;
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException error) {
+            LoggerFactory.getLogger(FfmpegPcmConverter.class).warn("Failed to remove temporary ASR audio");
         }
     }
 

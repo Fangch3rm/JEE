@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { ElAlert, ElButton, ElInput, ElProgress } from 'element-plus'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElInput, ElProgress } from 'element-plus'
 import VoiceRecorder from '../voice/VoiceRecorder.vue'
 import AnswerFeedback from './AnswerFeedback.vue'
 import { api, audioPath, duration, message, sessionPath, stateLabel } from './api'
@@ -288,7 +288,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main :id="special ? 'practice' : 'interview'" class="page-shell training-app page">
-    <header class="page-heading training-heading"><div class="eyebrow">{{special ? 'FOCUSED PRACTICE' : 'PRACTICE ROOM'}}</div><h1>{{special ? '专项作答' : '普通作答'}}</h1></header>
+    <header class="page-heading training-heading"><div class="eyebrow">训练</div><h1>{{special ? '专项作答' : '普通作答'}}</h1></header>
     <div v-if="error" class="request-error">
       <ElAlert :title="error" type="error" :closable="false" show-icon />
       <ElButton v-if="!session" @click="refresh">重新加载</ElButton>
@@ -296,14 +296,28 @@ onBeforeUnmount(() => {
     </div>
     <p v-if="!session && !error">正在读取训练进度…</p>
     <template v-if="session">
-      <section id="interviewLive" class="panel">
+      <section id="interviewLive" class="panel surface">
         <div class="row-heading">
-          <div>
-            <span class="tag green">第 {{ session.position + 1 }} / {{ session.total }} 题</span>
-            <span class="tag orange">有效作答 {{ duration(clock) }}</span>
-            <span class="tag">{{ stateLabel(session.state) }}</span>
+          <div class="tags">
+            <span class="tag num">第 {{ session.position + 1 }} / {{ session.total }} 题</span>
+            <span class="tag num">有效作答 {{ duration(clock) }}</span>
+            <span class="tag" :class="{ green: session.state === 'ENDED', orange: active }">{{ stateLabel(session.state) }}</span>
           </div>
-          <span class="muted">{{ special ? '专项训练' : '普通训练' }} · 第 {{ session.roundNumber }} 轮</span>
+          <div class="session-tools">
+            <span class="muted num">{{ special ? '专项训练' : '普通训练' }} · 第 {{ session.roundNumber }} 轮</span>
+            <RouterLink class="session-tools__link" :to="special ? '/practice' : '/training'">返回选题</RouterLink>
+            <ElDropdown v-if="session.state !== 'ENDED'" trigger="click" placement="bottom-end" :disabled="!!busy">
+              <ElButton text :disabled="!!busy">更多操作</ElButton>
+              <template #dropdown>
+                <ElDropdownMenu>
+                  <ElDropdownItem v-if="active" :disabled="!!busy || recordPhase === 'permission'" @click="pause">
+                    暂停并保存
+                  </ElDropdownItem>
+                  <ElDropdownItem :disabled="!!busy || recording" @click="transition('end')">结束训练</ElDropdownItem>
+                </ElDropdownMenu>
+              </template>
+            </ElDropdown>
+          </div>
         </div>
         <ElProgress :percentage="Math.round(tally / session.total * 100)" :format="() => tally + ' / ' + session.total" />
         <div class="bubble ai">
@@ -344,27 +358,26 @@ onBeforeUnmount(() => {
           <ElButton v-if="active && answering" type="primary" :disabled="!!busy || recording || !draft.trim()" @click="submit">
             提交本题回答
           </ElButton>
-          <ElButton v-if="active && !answering" type="success" :disabled="!!busy" @click="transition('redraft')">重答本题</ElButton>
-          <ElButton v-if="active && !answering && !last" :disabled="!!busy" @click="transition('next')">下一题</ElButton>
-          <ElButton v-if="active" :disabled="!!busy || recordPhase === 'permission'" @click="pause">暂停并保存</ElButton>
-          <ElButton v-if="session.state === 'PAUSED'" type="success" :disabled="!!busy" @click="transition('resume')">继续训练</ElButton>
-          <ElButton v-if="session.state !== 'ENDED'" text :disabled="!!busy || recording" @click="transition('end')">结束训练</ElButton>
-          <RouterLink v-if="session.state === 'ENDED'" :to="`/reports/${id}`">查看本场报告</RouterLink>
-          <RouterLink :to="special ? '/practice' : '/training'">返回选题</RouterLink>
+          <ElButton v-if="active && !answering" :type="last ? 'primary' : undefined" :disabled="!!busy" @click="transition('redraft')">重答本题</ElButton>
+          <ElButton v-if="active && !answering && !last" type="primary" :disabled="!!busy" @click="transition('next')">下一题</ElButton>
+          <ElButton v-if="session.state === 'PAUSED'" type="primary" :disabled="!!busy" @click="transition('resume')">继续训练</ElButton>
+          <ElButton v-if="session.state === 'ENDED'" :tag="RouterLink" type="primary" :to="'/reports/' + id">
+            查看本场报告
+          </ElButton>
         </div>
         <p v-if="busy || status" role="status">{{ busy || status }}</p>
         <p v-if="draftError && active && answering" class="notice" role="alert">{{ draftError }}</p>
-        <p class="muted">暂停 {{ duration(session.pausedMs) }} · 识别等待 {{ duration(session.asrMs) }} · 评价等待 {{ duration(session.evaluationMs) }}</p>
+        <p class="muted num">暂停 {{ duration(session.pausedMs) }} · 识别等待 {{ duration(session.asrMs) }} · 评价等待 {{ duration(session.evaluationMs) }}</p>
       </section>
 
-      <section v-if="comparison" class="panel">
+      <section v-if="comparison" class="panel surface">
         <h2>前后回答对比</h2>
         <div class="grid two">
           <div class="bubble ai"><small>来源回答 · {{ session.sourceAnswer.questionTitle }}</small>{{ session.sourceAnswer.text }}</div>
           <div class="bubble me"><small>复练回答 · {{ comparison.questionTitle }}</small>{{ comparison.text }}</div>
         </div>
       </section>
-      <section v-if="records.length" class="panel">
+      <section v-if="records.length" class="panel surface">
         <h2>逐题反馈与作答记录</h2>
         <AnswerFeedback v-for="answer in records" :key="answer.id" :answer="answer" :evaluating="evaluating[answer.id]"
           @evaluate="evaluate" />
