@@ -14,6 +14,7 @@
   --refine-wash-strong: color-mix(in srgb, var(--green) 8%, var(--surface));
   --refine-line: color-mix(in srgb, var(--green) 12%, transparent);
   --refine-nav-height: 64px;
+  --site-nav-height: 64px;
   --refine-lift: 0 0 0 1px var(--hairline), 0 10px 28px -12px rgba(6, 78, 67, .20);
 }
 
@@ -120,24 +121,26 @@
   transition: color var(--dur-fast);
 }
 
-.main-links a:hover {
-  background: var(--green-50);
+.main-links a:not(.router-link-active):hover {
+  background-color: var(--green-50);
   color: var(--green);
 }
 
-.main-links a:hover .nav-icon {
+.main-links a:not(.router-link-active):hover .nav-icon {
   color: var(--green);
 }
 
-.main-links .router-link-active,
-.main-links .router-link-active:hover {
-  background: var(--refine-brand-grad);
+.main-links a.router-link-active,
+.main-links a.router-link-active:hover {
+  background-color: var(--green);
+  background-image: var(--refine-brand-grad);
   color: var(--surface);
   font-weight: 600;
   box-shadow: 0 4px 12px -6px rgba(6, 78, 67, .7);
 }
 
-.main-links .router-link-active .nav-icon {
+.main-links a.router-link-active .nav-icon,
+.main-links a.router-link-active:hover .nav-icon {
   color: var(--surface);
 }
 
@@ -181,7 +184,6 @@
 .surface,
 .panel.surface,
 .resume-card {
-  border: 1px solid var(--hairline);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-card);
 }
@@ -240,25 +242,31 @@
    4. 按钮：主次分明、行动可预期
    -------------------------------------------------------------------------- */
 /* text / link 型按钮不带实心背景，否则深绿字叠深绿底会不可见 */
-.el-button--primary:not(.is-text):not(.is-link),
-.el-button--success:not(.is-text):not(.is-link) {
-  border-color: transparent;
-  background: var(--refine-brand-grad);
+.el-button--primary:not(.is-text):not(.is-link):not(.is-plain):not(.is-disabled),
+.el-button--success:not(.is-text):not(.is-link):not(.is-plain):not(.is-disabled) {
+  border-color: var(--green);
+  background-color: var(--green);
+  background-image: none;
   font-weight: 600;
   box-shadow: 0 2px 8px -4px rgba(6, 78, 67, .55);
 }
 
-.el-button--primary:not(.is-text):not(.is-link):hover:not(.is-disabled),
-.el-button--success:not(.is-text):not(.is-link):hover:not(.is-disabled) {
-  background: var(--green-hover);
-  box-shadow: 0 6px 16px -6px rgba(6, 78, 67, .7);
-  transform: translateY(-1px);
+.el-button--primary:not(.is-text):not(.is-link):not(.is-plain):hover:not(.is-disabled):not(.is-loading),
+.el-button--success:not(.is-text):not(.is-link):not(.is-plain):hover:not(.is-disabled):not(.is-loading) {
+  border-color: var(--green-hover);
+  background-color: var(--green-hover);
+  background-image: none;
+  box-shadow: 0 6px 16px -6px rgba(6, 78, 67, .65);
+  transform: none;
 }
 
-.el-button--primary:not(.is-text):not(.is-link):active:not(.is-disabled),
-.el-button--success:not(.is-text):not(.is-link):active:not(.is-disabled) {
-  background: var(--green-press);
-  transform: translateY(0);
+.el-button--primary:not(.is-text):not(.is-link):not(.is-plain):active:not(.is-disabled):not(.is-loading),
+.el-button--success:not(.is-text):not(.is-link):not(.is-plain):active:not(.is-disabled):not(.is-loading) {
+  border-color: var(--green-press);
+  background-color: var(--green-press);
+  background-image: none;
+  box-shadow: 0 2px 6px -4px rgba(6, 78, 67, .55);
+  transform: none;
 }
 
 .el-button--primary.is-text:hover:not(.is-disabled),
@@ -270,7 +278,7 @@
   transform: none;
 }
 
-.el-button:not(.el-button--primary):not(.el-button--success):not(.is-text):not(.is-link) {
+.el-button:not(.el-button--primary):not(.el-button--success):not(.is-text):not(.is-link):not(.is-disabled) {
   border-color: var(--hairline-strong);
   background: var(--surface);
   color: var(--ink-2);
@@ -303,8 +311,8 @@
   border-radius: var(--r-md);
 }
 
-.el-input__wrapper:hover,
-.el-select__wrapper:hover {
+.el-input:not(.is-disabled) .el-input__wrapper:hover,
+.el-select__wrapper:not(.is-disabled):hover {
   background: var(--refine-wash);
 }
 
@@ -645,24 +653,6 @@
 /* --------------------------------------------------------------------------
    13. 正式模拟 / 报告：数据成为视觉主角
    -------------------------------------------------------------------------- */
-.formal-timer {
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-}
-
-.formal-timer__seconds {
-  background: var(--refine-brand-grad);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-
-.formal-status,
-.formal-result {
-  border-radius: var(--r-lg);
-  background: var(--refine-hero-grad);
-}
-
 .report-score {
   background: var(--refine-brand-grad);
   -webkit-background-clip: text;
@@ -714,7 +704,7 @@
 .site-footer {
   border-top: 1px solid var(--hairline);
   padding: var(--s-6);
-  color: var(--subtle);
+  color: var(--muted);
   letter-spacing: .02em;
 }
 
@@ -756,8 +746,11 @@
 @media (prefers-reduced-motion: reduce) {
   .panel.surface:hover,
   .resume-card:hover,
+  .el-button:hover,
   .el-button--primary:hover,
-  .el-button--success:hover {
+  .el-button--success:hover,
+  .formal-report-link:hover,
+  .card-actions > :is(.card-primary, .card-secondary):hover {
     transform: none;
   }
 }

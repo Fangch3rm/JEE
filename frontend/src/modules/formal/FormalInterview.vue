@@ -1,7 +1,8 @@
 <script setup>
-import { computed, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElOption, ElSelect } from 'element-plus'
-import { useRoute } from 'vue-router'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ElAlert, ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElMessage, ElMessageBox, ElOption, ElSelect, ElSkeleton } from 'element-plus'
+import { onBeforeRouteLeave, useRoute } from 'vue-router'
+import { TOKEN_KEY } from '../../api'
 import { useAuth } from '../../stores/auth'
 import { createFormalApi } from './formalApi.js'
 
@@ -14,17 +15,65 @@ const roleId = ref('')
 const projectId = ref('')
 const session = ref(null)
 const error = ref('')
-const busy = ref(false)
+const busyAction = ref('')
+const busyStartedAt = ref(0)
+const checkingBusyState = ref(false)
+const confirmingEnd = ref(false)
+const busy = computed(() => Boolean(busyAction.value))
+const busyElapsedSeconds = computed(() => {
+  if (!busy.value || !busyStartedAt.value) return 0
+  return Math.max(0, Math.floor((now.value - busyStartedAt.value) / 1000))
+})
+const canEscapeLongWait = computed(() => Boolean(
+  busy.value && session.value?.id && ['submit', 'upload', 'retry'].includes(busyAction.value) && busyElapsedSeconds.value >= 45
+))
 const recording = ref(false)
 const pending = ref(null)
 const now = ref(Date.now())
+const urgentAnnouncement = ref('')
+const politeAnnouncement = ref('')
+const micTesting = ref(false)
+const micChecked = ref(false)
+const micDeviceLabel = ref('')
+const micTestError = ref('')
+const audioLevel = ref(0)
+const silentWarning = ref(false)
+const settingsHeadingRef = ref(null)
+const turnHeadingRef = ref(null)
+const resultHeadingRef = ref(null)
 let clockOffset = 0
 let stream
+let testStream
 let recorder
 let interval
+let autoRefreshedTurnId = null
+let audioContext
+let analyser
+let meterTimer
+let silentSince = 0
+const meterBars = [12, 22, 32, 42, 52, 62, 72, 82]
 
+const stageOrder = ['INTRODUCTION', 'PROJECT', 'TECHNICAL']
+const stageSteps = [
+  { key: 'INTRODUCTION', label: '自我介绍', note: '开场破冰', tone: 'is-stage-intro' },
+  { key: 'PROJECT', label: '项目深挖', note: '真实经历与 AI 追问', tone: 'is-stage-project' },
+  { key: 'TECHNICAL', label: '技术问答', note: '岗位核心考察', tone: 'is-stage-tech' },
+]
 const stages = { INTRODUCTION: '自我介绍', PROJECT: '项目深挖', TECHNICAL: '技术问答' }
-const endings = { COMPLETED: '面试已完成', TIME_LIMIT: '整场时间已用完', EARLY_EXIT: '面试已提前结束', INTERRUPTED: '面试已标记为技术中断' }
+const stageTones = { INTRODUCTION: 'is-stage-intro', PROJECT: 'is-stage-project', TECHNICAL: 'is-stage-tech' }
+const endings = { COMPLETED: '本场正式模拟已完成', TIME_LIMIT: '本场模拟时间已到', EARLY_EXIT: '本场模拟已提前结束', INTERRUPTED: '本场模拟已标记中断' }
+const endingBadges = {
+  COMPLETED: { label: '顺利完成', tone: 'is-completed' },
+  TIME_LIMIT: { label: '计时结束', tone: 'is-ended-warn' },
+  EARLY_EXIT: { label: '提前结束', tone: 'is-ended-warn' },
+  INTERRUPTED: { label: '技术中断', tone: 'is-ended-danger' },
+}
+const endingNotes = {
+  COMPLETED: '你已稳稳走完三阶段语音模拟，所有回答均已安全保存。现在就去查看五维评估报告，复盘本次亮点与提升空间吧。',
+  TIME_LIMIT: '整场 3 分钟有效作答已结束，已提交的回答均已妥善保存。前往五维报告查看表现与薄弱项复练建议。',
+  EARLY_EXIT: '已提交的回答已保存并计入评估，未作答题目不计分。你可以随时回来继续打磨表达。',
+  INTERRUPTED: '中断前已保存的回答均已保留并纳入报告，未完成题目不会影响已完成部分的记录。',
+}
 const remaining = computed(() => {
   if (session.value?.state !== 'RECORDING') return 0
   return Math.max(0, session.value.turn.deadlineAt - (now.value + clockOffset))
@@ -38,14 +87,162 @@ const totalRemaining = computed(() => {
 })
 
 const turnSeconds = computed(() => Math.ceil(remaining.value / 1000))
+const isUrgent = computed(() => recording.value && turnSeconds.value > 0 && turnSeconds.value <= 10)
+const uploadWaitSeconds = computed(() => {
+  const current = session.value
+  if (current?.state !== 'AWAITING_AUDIO' || !current.turn?.uploadBy) return 0
+  return Math.max(0, Math.ceil((current.turn.uploadBy - (now.value + clockOffset)) / 1000))
+})
+const turnTimerDisplay = computed(() => {
+  if (recording.value) {
+    return { label: '本题剩余', value: String(turnSeconds.value), unit: ' 秒', idle: false }
+  }
+  if (busyAction.value === 'start') {
+    return { label: '本题状态', value: '正在准备录音', unit: '', idle: true }
+  }
+  if (busy.value) {
+    return { label: '本题状态', value: '已提交 · 处理中', unit: '', idle: true }
+  }
+  if (pending.value?.blob?.size) {
+    return { label: '本题状态', value: '录音已暂存', unit: '', idle: true }
+  }
+  if (session.value?.state === 'AUDIO_SAVED') {
+    return { label: '本题状态', value: '已收音 · 待转写', unit: '', idle: true }
+  }
+  if (session.value?.state === 'NEEDS_FOLLOW_UP') {
+    return { label: '本题状态', value: '本题已作答', unit: '', idle: true }
+  }
+  if (isAudioLost.value) {
+    return { label: '本题状态', value: '等待状态同步', unit: '', idle: true }
+  }
+  const limitSeconds = session.value?.turn?.followUp ? 30 : 60
+  return { label: '本题限时', value: `准备作答（限时 ${limitSeconds} 秒）`, unit: '', idle: true }
+})
 const canRetryProcessing = computed(() => ['AUDIO_SAVED', 'NEEDS_FOLLOW_UP'].includes(session.value?.state))
+const retryButtonLabel = computed(() => (
+  session.value?.state === 'NEEDS_FOLLOW_UP' ? '重试生成追问' : '重试语音转写'
+))
+const busyButtonLabel = computed(() => {
+  switch (busyAction.value) {
+    case 'start': return '正在准备录音…'
+    case 'submit':
+    case 'upload': return '正在提交并转写…'
+    case 'retry': return session.value?.state === 'NEEDS_FOLLOW_UP' ? '正在重试生成追问…' : '正在重试语音转写…'
+    case 'skip': return '正在进入下一题…'
+    case 'refresh': return '正在同步状态…'
+    case 'end': return '正在结束模拟…'
+    default: return '正在处理…'
+  }
+})
+const busyStatusMessage = computed(() => {
+  const waitSuffix = busyElapsedSeconds.value >= 30 ? `（已等待 ${busyElapsedSeconds.value} 秒）` : ''
+  switch (busyAction.value) {
+    case 'start': return '正在开启麦克风并获取本题，请稍候…'
+    case 'submit':
+    case 'upload': return `正在上传录音并进行语音转写，通常需要 10–30 秒，请勿刷新或关闭页面。${waitSuffix}`
+    case 'retry': return session.value?.state === 'NEEDS_FOLLOW_UP'
+      ? `正在重新生成项目追问，通常需要 5–15 秒，请稍候…${waitSuffix}`
+      : `正在重新进行语音转写，通常需要 10–30 秒，请勿刷新或关闭页面。${waitSuffix}`
+    case 'skip': return '正在跳过追问并加载下一题…'
+    case 'refresh': return '正在同步最新会话状态…'
+    case 'end': return '正在结束本场模拟并保存记录…'
+    default: return '正在处理，请稍候…'
+  }
+})
+const isAudioLost = computed(() => Boolean(
+  session.value && !recording.value && !busy.value && !pending.value?.blob?.size
+  && ['RECORDING', 'AWAITING_AUDIO'].includes(session.value.state)
+))
+const primaryTurnAction = computed(() => {
+  if (busy.value) return { label: busyButtonLabel.value, loading: true, disabled: false, run: () => {} }
+  if (recording.value) return { label: '提交本题', loading: false, disabled: false, run: () => submitRecording() }
+  if (session.value?.state === 'READY' && !pending.value) return { label: '开始录音', loading: false, disabled: false, run: startRecording }
+  if (canRetryProcessing.value) return { label: retryButtonLabel.value, loading: false, disabled: false, run: retry }
+  if (pending.value?.blob?.size) return { label: '重试上传录音', loading: false, disabled: false, run: retryUpload }
+  if (isAudioLost.value) return { label: '刷新会话状态', loading: false, disabled: false, run: refresh }
+  return null
+})
+const turnStatusNotice = computed(() => {
+  if (recording.value) return null
+  if (busy.value) return { tone: 'is-info', text: busyStatusMessage.value }
+  if (pending.value?.blob?.size) return { tone: 'is-warning', text: '录音已保留在本页，请勿刷新或关闭页面，可点击下方按钮重试上传。' }
+  if (session.value?.state === 'AUDIO_SAVED') return { tone: 'is-warning', text: '录音已保存至服务器，但语音转写暂未完成。可点击下方按钮重试语音转写。' }
+  if (session.value?.state === 'NEEDS_FOLLOW_UP') return { tone: 'is-warning', text: '本题回答已保存，但项目追问暂未生成。可重试生成追问，或跳过追问直接进入下一题。' }
+  if (isAudioLost.value) {
+    const waitTip = uploadWaitSeconds.value > 0 ? `（约 ${uploadWaitSeconds.value} 秒后将自动同步）` : ''
+    return {
+      tone: 'is-danger',
+      text: `刷新或中断后，本页已无法找回本题录音。请点击“刷新会话状态”同步最新进度${waitTip}，或标记技术中断保存此前已完成回答。`,
+    }
+  }
+  return null
+})
+const hasActiveSession = computed(() => Boolean(session.value && session.value.state !== 'ENDED'))
+const hasUnsavedAudio = computed(() => recording.value || Boolean(pending.value?.blob?.size))
+const shouldGuardLeave = computed(() => busy.value || hasUnsavedAudio.value || hasActiveSession.value)
+const showRefreshOptions = computed(() =>
+  !options.value || !options.value.asrReady || !options.value.modelReady
+  || !options.value.roles.length || !options.value.projects.length || Boolean(error.value)
+)
+const viewPhase = computed(() => {
+  if (!session.value) return 'settings'
+  return session.value.state === 'ENDED' ? 'ended' : 'turn'
+})
 const totalClock = computed(() => {
   const seconds = Math.ceil(totalRemaining.value / 1000)
   return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 })
+const selectedRole = computed(() => options.value?.roles?.find((role) => role.id === roleId.value) || null)
+const activeRoleName = computed(() => {
+  const targetRoleId = session.value?.roleId ?? roleId.value
+  return options.value?.roles?.find((role) => role.id === targetRoleId)?.name || ''
+})
+const activeProjectName = computed(() => {
+  const targetProjectId = session.value?.projectId ?? projectId.value
+  return options.value?.projects?.find((project) => project.id === targetProjectId)?.name || ''
+})
+const currentStageIndex = computed(() => stageOrder.indexOf(session.value?.turn?.stage || ''))
+const canRestartSameConfig = computed(() => Boolean(
+  options.value?.asrReady && options.value?.modelReady && roleId.value && projectId.value && !busy.value
+))
+const hasMoreMenuItems = computed(() => Boolean(
+  session.value && (!recording.value || !pending.value)
+))
+
+function focusRegion(targetRef) {
+  nextTick(() => {
+    targetRef.value?.focus({ preventScroll: true })
+  })
+}
 
 watch(() => session.value?.state, state => {
   document.documentElement.classList.toggle('is-focus', Boolean(state && state !== 'ENDED'))
+})
+watch(viewPhase, (next, prev) => {
+  if (!prev || next === prev) return
+  if (next === 'settings') focusRegion(settingsHeadingRef)
+  else if (next === 'ended') focusRegion(resultHeadingRef)
+  else focusRegion(turnHeadingRef)
+})
+watch(() => session.value?.turn?.id, (next, prev) => {
+  urgentAnnouncement.value = ''
+  if (prev && next && next !== prev) focusRegion(turnHeadingRef)
+})
+watch(() => session.value?.turn?.text, (next, prev) => {
+  if (next && !prev) {
+    const stageName = stages[session.value?.turn?.stage] || '当前题目'
+    politeAnnouncement.value = `${stageName}${session.value?.turn?.followUp ? '追问' : ''}已显示：${next}`
+    focusRegion(turnHeadingRef)
+  } else if (!next) {
+    politeAnnouncement.value = ''
+  }
+})
+watch(isUrgent, (urgent, prev) => {
+  if (urgent && !prev) urgentAnnouncement.value = '本题剩余 10 秒内，到期将自动提交。'
+  else if (!urgent) urgentAnnouncement.value = ''
+})
+watch([roleId, projectId], () => {
+  if (!session.value && error.value) error.value = ''
 })
 onBeforeUnmount(() => document.documentElement.classList.remove('is-focus'))
 
@@ -53,6 +250,9 @@ function sync(value) {
   now.value = Date.now()
   clockOffset = value.serverTime - now.value
   session.value = value
+  if (value.state !== 'AWAITING_AUDIO' || value.turn?.id !== autoRefreshedTurnId) {
+    if (value.state !== 'AWAITING_AUDIO') autoRefreshedTurnId = null
+  }
   if (value.state === 'ENDED') {
     sessionStorage.removeItem(storageKey)
     releaseMicrophone()
@@ -61,20 +261,129 @@ function sync(value) {
   }
 }
 
-async function perform(action) {
+async function perform(action, kind = 'busy') {
   if (busy.value) return
-  busy.value = true
+  busyAction.value = kind
+  busyStartedAt.value = Date.now()
   error.value = ''
   try {
     await action()
   } catch (failure) {
-    error.value = failure.message || '操作失败，请重试。'
+    error.value = failure.message || '操作暂未完成，请稍后重试。'
   } finally {
-    busy.value = false
+    busyAction.value = ''
+    busyStartedAt.value = 0
+  }
+}
+
+async function checkLatestWhileBusy() {
+  if (!session.value?.id || checkingBusyState.value) return
+  checkingBusyState.value = true
+  try {
+    const prevState = session.value.state
+    const prevTurnId = session.value.turn?.id
+    const latest = await api.get(session.value.id)
+    if (latest.state === 'ENDED' || latest.turn?.id !== prevTurnId || latest.state !== prevState) {
+      if (latest.turn?.id !== prevTurnId || ['AUDIO_SAVED', 'NEEDS_FOLLOW_UP', 'ENDED'].includes(latest.state)) {
+        pending.value = null
+      }
+      sync(latest)
+      busyAction.value = ''
+      busyStartedAt.value = 0
+      ElMessage.success('已同步最新会话状态。')
+    } else {
+      ElMessage.info('服务器仍在处理中，请再稍候片刻。')
+    }
+  } catch {
+    ElMessage.warning('暂未获取到最新状态，请稍后再试。')
+  } finally {
+    checkingBusyState.value = false
+  }
+}
+
+function stopAudioMeter() {
+  if (meterTimer) {
+    clearInterval(meterTimer)
+    meterTimer = undefined
+  }
+  if (audioContext) {
+    audioContext.close().catch(() => {})
+    audioContext = undefined
+  }
+  analyser = undefined
+  audioLevel.value = 0
+  silentWarning.value = false
+  silentSince = 0
+}
+
+function startAudioMeter(mediaStream, mode = 'record') {
+  stopAudioMeter()
+  const AudioCtx = window.AudioContext || window.webkitAudioContext
+  if (!AudioCtx || !mediaStream?.getAudioTracks().length) return
+  try {
+    audioContext = new AudioCtx()
+    if (audioContext.state === 'suspended') audioContext.resume().catch(() => {})
+    const source = audioContext.createMediaStreamSource(mediaStream)
+    analyser = audioContext.createAnalyser()
+    analyser.fftSize = 512
+    analyser.smoothingTimeConstant = 0.65
+    source.connect(analyser)
+    const buffer = new Uint8Array(analyser.fftSize)
+    silentSince = Date.now()
+    meterTimer = setInterval(() => {
+      if (!analyser) return
+      analyser.getByteTimeDomainData(buffer)
+      let sum = 0
+      for (let i = 0; i < buffer.length; i += 1) {
+        const sample = (buffer[i] - 128) / 128
+        sum += sample * sample
+      }
+      const rms = Math.sqrt(sum / buffer.length)
+      const level = Math.min(100, Math.round(rms * 340))
+      audioLevel.value = level
+      if (level >= 10) {
+        if (mode === 'test') micChecked.value = true
+        silentSince = Date.now()
+        silentWarning.value = false
+      } else if (mode === 'record' && recording.value && Date.now() - silentSince >= 3000) {
+        silentWarning.value = true
+      }
+    }, 90)
+  } catch {
+    stopAudioMeter()
+  }
+}
+
+function stopMicTest() {
+  testStream?.getTracks().forEach((track) => track.stop())
+  testStream = undefined
+  micTesting.value = false
+  if (!recording.value) stopAudioMeter()
+}
+
+async function toggleMicTest() {
+  if (micTesting.value) {
+    stopMicTest()
+    return
+  }
+  micTestError.value = ''
+  if (!navigator.mediaDevices?.getUserMedia) {
+    micTestError.value = '当前浏览器无法调用麦克风，请改用最新版 Chrome 或 Edge，并通过本机地址或 HTTPS 访问。'
+    return
+  }
+  try {
+    testStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const track = testStream.getAudioTracks()[0]
+    micDeviceLabel.value = track?.label || '默认麦克风'
+    micTesting.value = true
+    startAudioMeter(testStream, 'test')
+  } catch {
+    micTestError.value = '无法开启麦克风。请在浏览器地址栏允许麦克风权限并检查设备连接后重试。'
   }
 }
 
 function releaseMicrophone() {
+  stopAudioMeter()
   stream?.getTracks().forEach((track) => track.stop())
   stream = undefined
   recorder = undefined
@@ -82,32 +391,55 @@ function releaseMicrophone() {
 }
 
 async function microphone() {
+  stopMicTest()
   if (stream?.getAudioTracks().some((track) => track.readyState === 'live')) return
   if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-    throw new Error('当前环境无法录音，请使用支持录音的浏览器，并通过本机地址或 HTTPS 访问。')
+    throw new Error('当前浏览器环境无法录音。请改用最新版 Chrome 或 Edge，并通过本机地址或 HTTPS 访问。')
   }
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const track = stream.getAudioTracks()[0]
+    if (track?.label) micDeviceLabel.value = track.label
   } catch {
-    throw new Error('麦克风无法使用。请检查授权和设备连接后重试。')
+    throw new Error('无法开启麦克风。请在浏览器地址栏允许麦克风权限并检查设备连接后重试。')
   }
 }
 
 function loadOptions() {
   return perform(async () => {
-    options.value = await api.options()
-    roleId.value = options.value.roles[0]?.id || ''
-    projectId.value = options.value.projects.find((project) => project.id === route.query.projectId)?.id || options.value.projects[0]?.id || ''
+    let optionsError = null
+    let restoreError = null
     const saved = sessionStorage.getItem(storageKey)
-    if (saved && !session.value) {
-      try {
-        sync(await api.get(saved))
-      } catch (failure) {
-        if (failure.status === 404) sessionStorage.removeItem(storageKey)
-        else throw failure
-      }
-    }
-  })
+    const restoreTask = (saved && !session.value)
+      ? api.get(saved)
+        .then((recovered) => sync(recovered))
+        .catch((failure) => {
+          if (failure.status === 404) sessionStorage.removeItem(storageKey)
+          else restoreError = failure
+        })
+      : Promise.resolve()
+
+    const optionsTask = api.options()
+      .then((result) => {
+        options.value = result
+        if (!roleId.value || !result.roles.some((role) => role.id === roleId.value)) {
+          roleId.value = result.roles[0]?.id || ''
+        }
+        const queryProject = result.projects.find((project) => project.id === route.query.projectId)?.id
+        if (queryProject) {
+          projectId.value = queryProject
+        } else if (!projectId.value || !result.projects.some((project) => project.id === projectId.value)) {
+          projectId.value = result.projects[0]?.id || ''
+        }
+      })
+      .catch((failure) => {
+        optionsError = failure
+      })
+
+    await Promise.all([restoreTask, optionsTask])
+    if (restoreError) throw restoreError
+    if (optionsError && !session.value) throw optionsError
+  }, 'load')
 }
 
 function create() {
@@ -118,7 +450,7 @@ function create() {
     } finally {
       releaseMicrophone()
     }
-  })
+  }, 'create')
 }
 
 function startRecording() {
@@ -128,7 +460,7 @@ function startRecording() {
     try {
       const types = ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4']
       const mimeType = types.find((type) => MediaRecorder.isTypeSupported(type))
-      if (!mimeType) throw new Error('浏览器不支持本模块接受的录音格式。')
+      if (!mimeType) throw new Error('当前浏览器不支持录音编码格式，请换用最新版 Chrome 或 Edge 后重试。')
       recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 })
       const chunks = []
       const activeRecorder = recorder
@@ -145,7 +477,7 @@ function startRecording() {
         releaseMicrophone()
       }
       recorder.onerror = () => {
-        error.value = '录音设备异常。可以保存已有录音，或将本场标记为技术中断。'
+        error.value = '录音过程中设备异常中断。若已采集到音频可尝试提交，否则请刷新会话状态或标记技术中断。'
         recording.value = false
       }
       sync(await api.start(id, turn.id))
@@ -155,16 +487,18 @@ function startRecording() {
       }
       recorder.start(250)
       recording.value = true
+      startAudioMeter(stream, 'record')
     } catch (failure) {
       releaseMicrophone()
       throw failure
     }
-  })
+  }, 'start')
 }
 
 async function uploadPending(stoppedOnServer = false) {
+  if (!pending.value) return
   const { id, turnId, blob, finish } = pending.value
-  if (!blob?.size) throw new Error('这次未采集到音频。可等待上传期限结束，或标记技术中断。')
+  if (!blob?.size) throw new Error('本次未采集到有效音频，请检查麦克风是否静音。约 30 秒后可刷新状态继续，或标记技术中断保存此前回答。')
   if (!stoppedOnServer) sync(await api.stop(id, turnId, finish))
   try {
     const value = await api.upload(id, turnId, blob)
@@ -184,38 +518,145 @@ async function uploadPending(stoppedOnServer = false) {
 
 function submitRecording(finish = false) {
   return perform(async () => {
+    if (!session.value || session.value.state === 'ENDED') return
     const { id, turn } = session.value
+    const activeRecorder = recorder
+    if (!activeRecorder || activeRecorder.state === 'inactive') {
+      recording.value = false
+      if (pending.value?.blob?.size) {
+        pending.value = { ...pending.value, finish }
+        await uploadPending(false)
+        return
+      }
+      sync(await api.stop(id, turn.id, finish))
+      throw new Error('录音已提前中断，未采集到可提交的音频。可刷新会话状态或标记技术中断。')
+    }
     pending.value = { id, turnId: turn.id, blob: null, finish }
     const stopped = new Promise((resolve) => {
-      recorder.addEventListener('stop', resolve, { once: true })
-      recorder.stop()
+      activeRecorder.addEventListener('stop', resolve, { once: true })
+      activeRecorder.stop()
       recording.value = false
     })
     const freeze = api.stop(id, turn.id, finish).then(sync)
     await Promise.all([stopped, freeze])
     await uploadPending(true)
-  })
+  }, 'submit')
 }
 
-const refresh = () => perform(async () => sync(await api.get(session.value.id)))
-const retry = () => perform(async () => sync(await api.retry(session.value.id, session.value.turn.id)))
-const skip = () => perform(async () => sync(await api.skipFollowUp(session.value.id, session.value.turn.id)))
+const refresh = () => perform(async () => sync(await api.get(session.value.id)), 'refresh')
+const retry = () => perform(async () => sync(await api.retry(session.value.id, session.value.turn.id)), 'retry')
+const skip = () => perform(async () => sync(await api.skipFollowUp(session.value.id, session.value.turn.id)), 'skip')
+const retryUpload = () => perform(() => uploadPending(false), 'upload')
 
 function end(reason) {
+  if (!session.value || session.value.state === 'ENDED') return
   if (recording.value && reason === 'EARLY_EXIT') return submitRecording(true)
   return perform(async () => {
     sync(await api.end(session.value.id, reason))
     pending.value = null
-  })
+  }, 'end')
 }
+
+async function confirmEnd(reason) {
+  if (busy.value || confirmingEnd.value || !session.value || session.value.state === 'ENDED') return
+  const openedTurnId = session.value.turn?.id
+  const isEarlyExit = reason === 'EARLY_EXIT'
+  const title = isEarlyExit ? '提前结束模拟' : '标记技术中断'
+  const message = isEarlyExit
+    ? (recording.value
+      ? '提前结束将停止并提交当前录音，随后直接结束本场正式模拟，未开始题目不计分。确认提前结束？'
+      : '提前结束将立即结束本场正式模拟，已提交的回答会保留并生成报告，未作答题目不计分。确认提前结束？')
+    : '标记技术中断将立即终止本场正式模拟，已成功保存的回答会保留并生成报告，当前未完成题目无法继续作答。确认标记技术中断？'
+  confirmingEnd.value = true
+  try {
+    await ElMessageBox.confirm(message, title, {
+      confirmButtonText: isEarlyExit ? '确认提前结束' : '确认标记中断',
+      cancelButtonText: isEarlyExit ? '继续模拟' : '再试一次',
+      type: 'warning',
+      closeOnClickModal: false,
+    })
+  } catch {
+    confirmingEnd.value = false
+    if (recording.value && !busy.value && remaining.value === 0) void submitRecording()
+    return
+  }
+  confirmingEnd.value = false
+  if (busy.value || !session.value || session.value.state === 'ENDED') return
+  if (openedTurnId && session.value.turn?.id && session.value.turn.id !== openedTurnId && isEarlyExit && recording.value) return
+  await end(reason)
+}
+
+function returnToSettings() {
+  session.value = null
+  error.value = ''
+  pending.value = null
+  autoRefreshedTurnId = null
+}
+
+function restartWithSameConfig() {
+  const prevRoleId = session.value?.roleId ?? roleId.value
+  const prevProjectId = session.value?.projectId ?? projectId.value
+  returnToSettings()
+  if (prevRoleId) roleId.value = prevRoleId
+  if (prevProjectId) projectId.value = prevProjectId
+  if (canRestartSameConfig.value) void create()
+}
+
+function beforeUnload(event) {
+  if (shouldGuardLeave.value) {
+    event.preventDefault()
+    event.returnValue = ''
+  }
+}
+
+onBeforeRouteLeave(async () => {
+  if (!sessionStorage.getItem(TOKEN_KEY)) return true
+  if (busy.value) {
+    ElMessage.warning('正在处理中，请等待当前操作完成后再离开。')
+    return false
+  }
+  if (hasUnsavedAudio.value) {
+    try {
+      await ElMessageBox.confirm(
+        '当前录音尚未上传，离开页面将永久丢失本题音频。确认仍要离开？',
+        '离开正式模拟',
+        { confirmButtonText: '仍要离开', cancelButtonText: '留在本页', type: 'warning', closeOnClickModal: false }
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (hasActiveSession.value) {
+    try {
+      await ElMessageBox.confirm(
+        '当前正式模拟尚未结束，离开后可在返回本页时尝试恢复会话。确认暂时离开？',
+        '离开正式模拟',
+        { confirmButtonText: '暂时离开', cancelButtonText: '继续模拟', type: 'warning' }
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+  return true
+})
 
 onMounted(() => {
   loadOptions()
+  window.addEventListener('beforeunload', beforeUnload)
   interval = setInterval(() => {
     now.value = Date.now()
-    if (recording.value && remaining.value === 0) submitRecording()
+    if (recording.value && !busy.value && !confirmingEnd.value && remaining.value === 0) submitRecording()
     const current = session.value
-    if (current?.state === 'AWAITING_AUDIO' && now.value + clockOffset > current.turn.uploadBy) {
+    if (
+      !busy.value
+      && current?.state === 'AWAITING_AUDIO'
+      && current.turn?.id
+      && autoRefreshedTurnId !== current.turn.id
+      && now.value + clockOffset > current.turn.uploadBy
+    ) {
+      autoRefreshedTurnId = current.turn.id
       refresh()
     }
   }, 200)
@@ -223,6 +664,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   clearInterval(interval)
+  window.removeEventListener('beforeunload', beforeUnload)
+  stopMicTest()
   releaseMicrophone()
 })
 </script>
@@ -230,77 +673,178 @@ onUnmounted(() => {
 <template>
   <main class="page-shell formal">
     <header v-if="!session" class="page-heading">
-      <div class="eyebrow">训练</div>
-      <h1>正式模拟面试</h1>
-      <p class="muted">请使用麦克风作答。整场按有效作答时间计时，提交后的首次录音会保留。</p>
+      <h1 ref="settingsHeadingRef" tabindex="-1">正式模拟面试</h1>
+      <p class="muted">围绕你已核对确认的真实简历项目开展三阶段语音模拟，练熟校招现场表达。</p>
     </header>
 
-    <ElAlert v-if="error" type="error" :title="error" :closable="false" show-icon />
     <section v-if="!session" class="surface formal-settings" aria-label="面试设置">
-      <ElAlert
-        v-if="options && !options.asrReady"
-        class="formal-warning"
-        type="warning"
-        title="语音转写服务尚未配置"
-        :closable="false"
-        show-icon
-      />
-      <ElAlert
-        v-if="options && !options.modelReady"
-        class="formal-warning"
-        type="warning"
-        title="项目提问服务尚未配置"
-        :closable="false"
-        show-icon
-      />
-      <p v-if="options && (!options.asrReady || !options.modelReady)" class="muted">
-        语音转写或项目提问服务暂未就绪，请稍后再试或联系管理员。
-      </p>
-      <div class="formal-choices">
-        <label>目标岗位
-          <ElSelect v-model="roleId" aria-label="目标岗位" placeholder="选择目标岗位">
+      <ElAlert v-if="error" class="formal-error" type="error" :title="error" closable show-icon @close="error = ''" />
+      <div class="formal-blueprint" aria-label="三阶段面试流程">
+        <ol class="formal-blueprint__steps">
+          <li v-for="(step, idx) in stageSteps" :key="step.key" class="formal-blueprint__step">
+            <span class="formal-blueprint__dot" :class="step.tone" aria-hidden="true">{{ idx + 1 }}</span>
+            <span class="formal-blueprint__text">
+              <strong>{{ step.label }}</strong>
+              <small>{{ step.note }}</small>
+            </span>
+          </li>
+        </ol>
+        <ul class="formal-rules">
+          <li>主问题限时 60 秒 · 追问 30 秒</li>
+          <li>整场有效作答共 3 分钟</li>
+          <li>开录见题，到期自动提交并保留首次录音</li>
+        </ul>
+      </div>
+
+      <div v-if="!options && busyAction === 'load'" class="formal-settings__skeleton" role="status" aria-live="polite">
+        <p class="formal-status is-info formal-settings__loading">正在加载目标岗位与已确认项目…</p>
+        <ElSkeleton :rows="2" animated />
+      </div>
+      <div
+        v-if="options && (!options.asrReady || !options.modelReady)"
+        class="formal-readiness"
+        role="alert"
+      >
+        <p class="formal-readiness__title">外部服务尚未就绪，暂无法开始正式模拟</p>
+        <ul class="formal-readiness__list">
+          <li v-if="!options.asrReady">语音转写服务尚未配置</li>
+          <li v-if="!options.modelReady">项目提问服务尚未配置</li>
+        </ul>
+        <p class="formal-readiness__hint">请稍后再试，或联系管理员配置完成后点击“刷新选项”。</p>
+      </div>
+      <div v-if="options || busyAction !== 'load'" class="formal-choices">
+        <div class="formal-field">
+          <label for="formal-role-select">目标岗位</label>
+          <ElSelect id="formal-role-select" v-model="roleId" aria-label="目标岗位" placeholder="选择目标岗位" :disabled="busy">
             <ElOption v-for="role in options?.roles" :key="role.id" :label="role.name" :value="role.id" />
           </ElSelect>
-        </label>
-        <label>已确认项目
-          <ElSelect v-model="projectId" aria-label="已确认项目" placeholder="选择已确认项目">
+        </div>
+        <div class="formal-field">
+          <label for="formal-project-select">已确认项目</label>
+          <ElSelect id="formal-project-select" v-model="projectId" aria-label="已确认项目" placeholder="选择已确认项目" :disabled="busy">
             <ElOption v-for="project in options?.projects" :key="project.id" :label="project.name" :value="project.id" />
           </ElSelect>
-        </label>
+        </div>
       </div>
-      <p v-if="options && !options.projects.length" class="muted">请先在 <RouterLink to="/resumes">简历管理</RouterLink> 中确认一个项目。</p>
+      <div v-if="selectedRole?.skills?.length" class="formal-role-skills">
+        <span class="formal-role-skills__label">岗位考察重点</span>
+        <div class="tags">
+          <span v-for="skill in selectedRole.skills.slice(0, 6)" :key="skill" class="formal-skill-chip">{{ skill }}</span>
+        </div>
+      </div>
+      <p v-if="options && !options.roles.length" class="formal-empty-hint">
+        当前暂无开放的模拟岗位，可先前往 <RouterLink to="/demos">典型示范</RouterLink> 或 <RouterLink to="/training">模拟训练</RouterLink> 熟悉题型。
+      </p>
+      <p v-if="options && !options.projects.length" class="formal-empty-hint">请先在 <RouterLink to="/resumes">简历管理</RouterLink> 中确认一个项目。</p>
+      <div class="formal-mic-check" :class="{ 'is-active': micTesting, 'is-ready': micChecked }">
+        <div class="formal-mic-check__info">
+          <div class="formal-mic-check__head">
+            <span class="formal-mic-check__title">麦克风试音</span>
+            <span v-if="micChecked" class="formal-mic-check__badge">收音正常</span>
+            <span v-else-if="micTesting" class="formal-mic-check__badge is-listening">监听中</span>
+            <span v-if="micDeviceLabel" class="formal-mic-check__device">{{ micDeviceLabel }}</span>
+          </div>
+          <p class="formal-mic-check__desc">
+            <template v-if="micTestError">{{ micTestError }}</template>
+            <template v-else-if="micTesting && micChecked">已检测到清晰人声输入，可直接停止试音并开始模拟。</template>
+            <template v-else-if="micTesting">请自然说一句话，确认下方音量条随声音跳动。</template>
+            <template v-else-if="micChecked">已完成试音，开考时将直接使用当前设备录音。</template>
+            <template v-else>建议先点击试音确认麦克风未静音，避免提交空音频。</template>
+          </p>
+        </div>
+        <div class="formal-mic-check__controls">
+          <div class="formal-meter" role="meter" aria-label="麦克风输入音量" :aria-valuenow="audioLevel" aria-valuemin="0" aria-valuemax="100">
+            <span
+              v-for="threshold in meterBars"
+              :key="threshold"
+              class="formal-meter__bar"
+              :class="{ 'is-lit': (micTesting || recording) && audioLevel >= threshold }"
+            />
+          </div>
+          <ElButton size="small" :disabled="busy" @click="toggleMicTest">
+            {{ micTesting ? '停止试音' : (micChecked ? '重新试音' : '测试麦克风') }}
+          </ElButton>
+        </div>
+      </div>
+
       <div class="formal-actions">
-        <ElButton type="primary" :loading="busy" :disabled="!roleId || !projectId || !options?.asrReady || !options?.modelReady" @click="create">
-          检查麦克风并开始
+        <ElButton
+          type="primary"
+          :loading="busyAction === 'create'"
+          :disabled="(busy && busyAction !== 'create') || !roleId || !projectId || !options?.asrReady || !options?.modelReady"
+          @click="create"
+        >
+          {{ micChecked ? '开始正式模拟' : '检查麦克风并开始' }}
         </ElButton>
-        <ElButton :disabled="busy" @click="loadOptions">刷新选项</ElButton>
+        <ElButton v-if="showRefreshOptions" :loading="busyAction === 'load'" :disabled="busy" @click="loadOptions">刷新选项</ElButton>
       </div>
     </section>
 
     <section v-else-if="session.state === 'ENDED'" class="surface formal-result" aria-live="polite">
-      <h1>{{ endings[session.endReason] }}</h1>
-      <p class="muted num">会话编号 {{ session.id }}</p>
+      <ElAlert v-if="error" class="formal-error" type="error" :title="error" closable show-icon @close="error = ''" />
+      <span class="formal-result__badge" :class="endingBadges[session.endReason]?.tone">
+        {{ endingBadges[session.endReason]?.label || '已结束' }}
+      </span>
+      <h1 ref="resultHeadingRef" tabindex="-1">{{ endings[session.endReason] }}</h1>
+      <p v-if="endingNotes[session.endReason]" class="formal-result__note">{{ endingNotes[session.endReason] }}</p>
+      <dl class="formal-result__summary">
+        <div v-if="activeRoleName" class="formal-result__stat">
+          <dt>目标岗位</dt>
+          <dd>{{ activeRoleName }}</dd>
+        </div>
+        <div v-if="activeProjectName" class="formal-result__stat">
+          <dt>围绕项目</dt>
+          <dd>{{ activeProjectName }}</dd>
+        </div>
+        <div class="formal-result__stat">
+          <dt>模拟进度</dt>
+          <dd class="num">第 {{ session.index }} / {{ session.total }} 题</dd>
+        </div>
+      </dl>
       <div class="formal-actions">
-        <RouterLink class="formal-report-link" :to="'/reports/' + session.id">查看本场报告</RouterLink>
-        <ElButton @click="session = null">返回面试设置</ElButton>
+        <RouterLink class="formal-report-link" :to="'/reports/' + session.id">查看五维评估报告</RouterLink>
+        <ElButton v-if="canRestartSameConfig" @click="restartWithSameConfig">同配置再来一场</ElButton>
+        <ElButton text @click="returnToSettings">返回面试设置</ElButton>
       </div>
     </section>
 
     <section v-else class="surface formal-turn" aria-label="当前问题">
+      <ElAlert v-if="error" class="formal-error" type="error" :title="error" closable show-icon @close="error = ''" />
+      <div v-if="activeRoleName || activeProjectName" class="formal-context">
+        <span v-if="activeRoleName" class="formal-context__item">{{ activeRoleName }}</span>
+        <span v-if="activeRoleName && activeProjectName" class="formal-context__sep" aria-hidden="true">·</span>
+        <span v-if="activeProjectName" class="formal-context__item is-project">项目：{{ activeProjectName }}</span>
+      </div>
+      <ol class="formal-stage-rail" aria-label="三阶段进度">
+        <li
+          v-for="(step, idx) in stageSteps"
+          :key="step.key"
+          class="formal-stage-rail__item"
+          :class="{ 'is-current': idx === currentStageIndex, 'is-done': currentStageIndex > idx }"
+          :aria-current="idx === currentStageIndex ? 'step' : undefined"
+        >
+          <span class="formal-stage-rail__dot num" aria-hidden="true">{{ idx + 1 }}</span>
+          <span>{{ step.label }}</span>
+        </li>
+      </ol>
       <div class="formal-progress">
-        <span class="tag green">{{ stages[session.turn.stage] }}{{ session.turn.followUp ? ' · 追问' : '' }}</span>
-        <div class="session-tools">
+        <div class="formal-progress__meta">
+          <span class="formal-stage-tag" :class="stageTones[session.turn.stage] || 'is-stage-intro'">
+            {{ stages[session.turn.stage] }}{{ session.turn.followUp ? ' · 追问' : '' }}
+          </span>
           <span class="muted num">第 {{ session.index }} / {{ session.total }} 题</span>
+        </div>
+        <div v-if="hasMoreMenuItems" class="session-tools">
           <ElDropdown trigger="click" placement="bottom-end" :disabled="busy">
-            <ElButton text :disabled="busy">更多操作</ElButton>
+            <ElButton text :disabled="busy" class="formal-more-btn">
+              更多操作
+              <svg class="formal-more-btn__icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+            </ElButton>
             <template #dropdown>
               <ElDropdownMenu>
                 <ElDropdownItem v-if="!recording" :disabled="busy" @click="refresh">刷新状态</ElDropdownItem>
-                <ElDropdownItem v-if="canRetryProcessing && pending?.blob?.size" :disabled="busy" @click="perform(uploadPending)">
-                  重试上传
-                </ElDropdownItem>
-                <ElDropdownItem v-if="!pending" :disabled="busy" @click="end('EARLY_EXIT')">提前结束</ElDropdownItem>
-                <ElDropdownItem v-if="!recording && session.state !== 'READY'" :disabled="busy" @click="end('INTERRUPTED')">
+                <ElDropdownItem v-if="!pending" :disabled="busy" @click="confirmEnd('EARLY_EXIT')">提前结束</ElDropdownItem>
+                <ElDropdownItem v-if="!recording && session.state !== 'READY'" :disabled="busy" @click="confirmEnd('INTERRUPTED')">
                   标记技术中断
                 </ElDropdownItem>
               </ElDropdownMenu>
@@ -308,41 +852,71 @@ onUnmounted(() => {
           </ElDropdown>
         </div>
       </div>
-      <h1 class="formal-question">{{ session.turn.text || '开始录音后显示本题' }}</h1>
+      <h1 ref="turnHeadingRef" tabindex="-1" class="formal-question" :class="{ 'is-placeholder': !session.turn.text }">
+        {{ session.turn.text || '点击下方“开始录音”后显示本题并开始计时' }}
+      </h1>
 
-      <div class="formal-timer num">
-        <span class="muted">本题剩余</span>
-        <strong class="formal-timer__seconds" :class="{ 'is-urgent': recording && turnSeconds <= 10 }">
-          {{ recording ? turnSeconds : '—' }}<span v-if="recording" class="formal-timer__unit"> 秒</span>
-        </strong>
-        <span class="muted">整场剩余 {{ totalClock }}</span>
+      <div class="formal-timer num" :class="{ 'is-recording': recording && !isUrgent, 'is-urgent': isUrgent }">
+        <div class="formal-timer__primary">
+          <span class="formal-timer__label">
+            {{ turnTimerDisplay.label }}
+            <span v-if="isUrgent" class="formal-timer__urgent-badge">剩余 10 秒内，到期将自动提交</span>
+          </span>
+          <strong class="formal-timer__seconds" :class="{ 'is-urgent': isUrgent, 'is-idle': turnTimerDisplay.idle }">
+            {{ turnTimerDisplay.value }}<span v-if="turnTimerDisplay.unit" class="formal-timer__unit">{{ turnTimerDisplay.unit }}</span>
+          </strong>
+        </div>
+        <div class="formal-timer__total">
+          <span class="formal-timer__label">整场剩余</span>
+          <span class="formal-timer__clock">{{ totalClock }}</span>
+        </div>
       </div>
 
-      <p v-if="recording" class="formal-recording" role="status">
-        <span class="formal-recording__dot" aria-hidden="true"></span>录音中
-      </p>
-      <p v-else-if="busy" class="formal-status" role="status">正在处理，请稍候。</p>
-      <p v-else-if="pending?.blob?.size" class="formal-status" role="status">录音已保留在本页，可以重试上传。</p>
-      <p v-else-if="session.state === 'AUDIO_SAVED'" class="formal-status" role="status">录音已保存，可以重试转写。</p>
-      <p v-else-if="session.state === 'NEEDS_FOLLOW_UP'" class="formal-status" role="status">回答已保存，可以重试生成追问或进入下一题。</p>
-      <p v-else-if="['RECORDING', 'AWAITING_AUDIO'].includes(session.state)" class="formal-status" role="status">
-        本页没有可提交的录音。可刷新会话状态，或标记技术中断。
-      </p>
+      <p class="visually-hidden" aria-live="assertive" aria-atomic="true">{{ urgentAnnouncement }}</p>
+      <p class="visually-hidden" aria-live="polite" aria-atomic="true">{{ politeAnnouncement }}</p>
+
+      <div class="formal-live-region" role="status" aria-live="polite" aria-atomic="true">
+        <div v-if="recording" class="formal-recording" :class="{ 'is-silent': silentWarning }">
+          <div class="formal-recording__row">
+            <span class="formal-recording__main">
+              <span class="formal-recording__dot" aria-hidden="true"></span>
+              <span>录音中，作答完成后请点击“提交本题”；倒计时归零将自动提交。</span>
+            </span>
+            <div class="formal-meter" aria-hidden="true">
+              <span
+                v-for="threshold in meterBars"
+                :key="threshold"
+                class="formal-meter__bar"
+                :class="{ 'is-lit': audioLevel >= threshold }"
+              />
+            </div>
+          </div>
+          <p v-if="silentWarning" class="formal-recording__silence">
+            暂未检测到明显人声，请检查麦克风是否静音或输入设备是否正确。
+          </p>
+        </div>
+        <p v-else-if="turnStatusNotice" class="formal-status" :class="turnStatusNotice.tone">
+          {{ turnStatusNotice.text }}
+        </p>
+      </div>
 
       <div class="formal-actions">
-        <ElButton v-if="recording" type="primary" :disabled="busy" @click="submitRecording()">
-          提交本题
+        <ElButton
+          v-if="primaryTurnAction"
+          type="primary"
+          :loading="primaryTurnAction.loading"
+          :disabled="primaryTurnAction.disabled"
+          @click="primaryTurnAction.run()"
+        >
+          {{ primaryTurnAction.label }}
         </ElButton>
-        <ElButton v-else-if="session.state === 'READY' && !pending" type="primary" :disabled="busy" @click="startRecording">
-          开始录音
+        <ElButton v-if="canEscapeLongWait" :loading="checkingBusyState" @click="checkLatestWhileBusy">
+          检查最新状态
         </ElButton>
-        <ElButton v-else-if="canRetryProcessing" type="primary" :disabled="busy" @click="retry">
-          重试处理
+        <ElButton v-if="!busy && isAudioLost" @click="confirmEnd('INTERRUPTED')">
+          标记技术中断
         </ElButton>
-        <ElButton v-else-if="pending?.blob?.size" type="primary" :disabled="busy" @click="perform(uploadPending)">
-          重试上传
-        </ElButton>
-        <ElButton v-if="session.state === 'NEEDS_FOLLOW_UP'" :disabled="busy" @click="skip">跳过追问</ElButton>
+        <ElButton v-if="!busy && session.state === 'NEEDS_FOLLOW_UP'" @click="skip">跳过追问，进入下一题</ElButton>
       </div>
     </section>
   </main>

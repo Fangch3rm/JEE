@@ -109,17 +109,37 @@
   margin-bottom: var(--s-5);
 }
 
-.el-dialog,
-.el-message-box {
-  max-width: calc(100vw - var(--s-8));
-}
-
 .el-dialog {
+  --el-dialog-width: min(560px, calc(100vw - var(--s-8)));
+  max-width: calc(100vw - var(--s-8));
   padding: var(--s-6);
 }
 
 .el-dialog__body {
+  max-height: calc(100svh - 220px);
+  overflow-y: auto;
   padding-top: var(--s-3);
+}
+
+.el-message-box {
+  --el-messagebox-width: 440px;
+  --el-messagebox-padding-primary: var(--s-6);
+  width: min(var(--el-messagebox-width), calc(100vw - var(--s-8)));
+  max-width: min(var(--el-messagebox-width), calc(100vw - var(--s-8)));
+  padding: var(--el-messagebox-padding-primary);
+}
+
+.el-message-box__header {
+  padding-bottom: var(--s-3);
+}
+
+.el-message-box__headerbtn {
+  top: var(--s-3);
+  right: var(--s-3);
+}
+
+.el-message-box__container {
+  align-items: flex-start;
 }
 
 .el-dialog__footer,
@@ -133,12 +153,18 @@
   padding-top: var(--s-6);
 }
 
+.el-message-box__btns {
+  padding-top: var(--s-5);
+}
+
 .el-dialog__footer .el-button,
 .el-message-box__btns .el-button {
   margin: 0;
 }
 
 .el-message-box__content {
+  max-height: min(60svh, 420px);
+  overflow-y: auto;
   line-height: var(--lh-body);
 }
 
@@ -165,11 +191,13 @@
   }
 
   .el-dialog,
+  .el-message-box,
   .el-drawer__body {
     padding: var(--s-5);
   }
 
-  .el-dialog__footer .el-button {
+  .el-dialog__footer .el-button,
+  .el-message-box__btns .el-button {
     flex: 1;
   }
 
@@ -572,8 +600,7 @@
 }
 
 .parse-warning,
-.training-app .notice,
-.el-alert.formal-warning {
+.training-app .notice {
   padding: var(--s-2) var(--s-3);
   border-left: 3px solid var(--amber-fill);
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
@@ -771,13 +798,25 @@ html {
   transition: color var(--dur-fast), opacity var(--dur-fast);
 }
 
-.is-focus .main-links a:not(:hover, :focus-visible) {
+.is-focus .main-links a:not(.router-link-active, :hover, :focus-visible) {
   opacity: 0.4;
+}
+
+@media (width < 1120px) {
+  .is-focus .brand-sub {
+    display: none;
+  }
 }
 
 @media (1024px <= width < 1120px) {
   .is-focus .user-menu .user-name,
   .is-focus .user-menu .chevron {
+    display: none;
+  }
+}
+
+@media (width < 480px) {
+  .is-focus .formal-focus-status {
     display: none;
   }
 }

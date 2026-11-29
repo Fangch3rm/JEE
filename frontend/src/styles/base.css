@@ -6,12 +6,18 @@ html,
 body {
   background: var(--canvas);
   color: var(--ink);
+  caret-color: var(--green);
   font-family: var(--font-sans);
   font-size: var(--fs-body);
   line-height: var(--lh-body);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--green-100);
+  color: var(--ink);
 }
 
 body {

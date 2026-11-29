@@ -21,7 +21,13 @@
   /* 琥珀 */
   --amber-fill: #f5c000;
   --amber-text: #8a6400; /* 白底 5.4:1 */
+  --amber-text-strong: #755400; /* 琥珀浅底 #fdf6dc 上 6.4:1 */
   --amber-50: #fdf6dc;
+
+  /* 技术阶段青灰（与品牌深绿邻近） */
+  --teal-text: #0f4c5c; /* 浅青底 #eaf3f5 上 8.4:1 */
+  --teal-50: #eaf3f5;
+  --teal-100: #d2e6eb;
 
   /* 状态 */
   --danger: #b42318; /* 白底 6.6:1 */
