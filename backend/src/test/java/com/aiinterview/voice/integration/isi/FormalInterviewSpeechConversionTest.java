@@ -119,7 +119,7 @@ class FormalInterviewSpeechConversionTest {
                 .file(new MockMultipartFile("audio", "project.wav", "audio/x-wav", projectWav)), student, null)
                 .andExpect(status().isServiceUnavailable())
                 .andExpect(jsonPath("$.code").value("ASR_UNAVAILABLE"));
-        assertThat(good(get(sessionPath), student, null).path("state").asText()).isEqualTo("AUDIO_SAVED");
+        assertThat(good(get(sessionPath), student, null).path("state").asText()).isEqualTo("PROCESSING");
 
         JsonNode afterRetry = good(post(projectTurn + "/retry"), student, null);
         assertThat(afterRetry.at("/turn/stage").asText()).isEqualTo("PROJECT");

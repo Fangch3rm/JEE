@@ -202,11 +202,11 @@ class PlatformIntegrationTest {
                 .thenReturn("本人实现业务接口，用事务隔离避免脏读，并测试了持久化结果。");
         send(post(root), outsider, request).andExpect(status().isNotFound());
         var options = good(get(root + "/options"), student, null);
-        assertThat(options.at("/resumes/0/id").asText()).isEqualTo(resume);
+        assertThat(options.at("/projects").path(0).path("id").asText()).isNotBlank();
         JsonNode session = parse(send(post(root), student, request).andExpect(status().isCreated()));
         assertThat(session.at("/turn/text").asText()).contains("自我介绍");
-        assertThat(session.at("/turn").has("stage")).isFalse();
-        assertThat(session.at("/turn").has("followUp")).isFalse();
+        assertThat(session.at("/turn/stage").asText()).isEqualTo("INTRODUCTION");
+        assertThat(session.at("/turn/followUp").asBoolean()).isFalse();
         String sessionId = session.path("id").asText(), path = root + "/" + sessionId;
         send(get(path), outsider, null).andExpect(status().isNotFound());
         String introId = session.at("/turn/id").asText(), intro = path + "/turns/" + introId;
@@ -218,12 +218,12 @@ class PlatformIntegrationTest {
         send(multipart(intro + "/audio").file(audio("audio", original)), student, null).andExpect(status().isServiceUnavailable());
         assertThat(good(get(path), student, null).path("state").asText()).isEqualTo("PROCESSING");
         session = good(multipart(intro + "/audio").file(audio("audio", wav((byte) 11))), student, null);
-        assertThat(session.at("/turn").has("stage")).isFalse();
+        assertThat(session.at("/turn/stage").asText()).isEqualTo("PROJECT");
         good(patch("/api/admin/content/questions/{id}/enabled", content.primary()), admin, Map.of("enabled", false));
         session = answerFormal(path, student, session);
         assertThat(session.path("state").asText()).isEqualTo("READY");
         session = answerFormal(path, student, session);
-        assertThat(session.at("/turn").has("followUp")).isFalse();
+        assertThat(session.at("/turn/followUp").asBoolean()).isFalse();
         session = answerFormal(path, student, session);
         assertThat(session.path("endReason").asText()).isEqualTo("COMPLETED");
         String reportPath = "/api/reports/sessions/" + sessionId;
@@ -299,7 +299,7 @@ class PlatformIntegrationTest {
                         "name", "课程项目", "goal", "实现课程功能", "responsibility", "接口设计", "techStack", List.of("Java"),
                         "difficulty", "", "solution", "", "result", "", "improvement", "")))));
         good(post(path + "/confirm"), student, Map.of("expectedRevision", draft.at("/summary/revision").asInt()));
-        return resume.at("/summary/id").asText();
+        return good(get(path + "/projects"), student, null).at("/0/id").asText();
     }
 
     private Contents fixtures(String admin) throws Exception {

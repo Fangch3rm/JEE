@@ -305,7 +305,7 @@ public final class InterviewService implements InterviewRecords {
     /** The candidate endpoint intentionally excludes scoring-only workflow details. */
     public CandidateView candidateView(View session) {
         CandidatePrompt prompt = session.turn() == null ? null : new CandidatePrompt(session.turn().id(), session.turn().text(),
-                session.turn().deadlineAt(), session.turn().uploadBy());
+                session.turn().stage(), session.turn().followUp(), session.turn().deadlineAt(), session.turn().uploadBy());
         return new CandidateView(session.id(), candidateState(session.state()), session.roleId(), session.projectId(), session.total(),
                 session.remainingMillis(), session.serverTime(), session.endReason(), prompt);
     }
@@ -317,7 +317,7 @@ public final class InterviewService implements InterviewRecords {
         };
     }
 
-    public record CandidatePrompt(UUID id, String text, long deadlineAt, long uploadBy) {}
+    public record CandidatePrompt(UUID id, String text, Stage stage, boolean followUp, long deadlineAt, long uploadBy) {}
 
     public record CandidateView(UUID id, String state, Long roleId, String projectId, int total,
                                 long remainingMillis, long serverTime, EndReason endReason, CandidatePrompt turn) {}
