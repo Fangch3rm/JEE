@@ -13,4 +13,8 @@ public interface SpeechProvider {
         return transcribe(audio, mediaType);
     }
     byte[] speak(String text);
+    /** Providers without voice-profile support retain their existing default voice. */
+    default byte[] speak(String text, String voice, int speechRate) {
+        return speak(text);
+    }
 }

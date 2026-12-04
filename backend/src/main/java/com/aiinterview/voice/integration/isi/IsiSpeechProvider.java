@@ -59,13 +59,18 @@ final class IsiSpeechProvider implements SpeechProvider {
 
     @Override
     public byte[] speak(String text) {
+        return speak(text, "xiaoyun", 0);
+    }
+
+    @Override
+    public byte[] speak(String text, String voice, int speechRate) {
         requireCredentials();
         String token = tokens.get();
         try {
             ResponseEntity<byte[]> response = tts.post().uri(base + "/stream/v1/tts")
                     .header("X-NLS-Token", token).contentType(MediaType.APPLICATION_JSON)
-                    .body(Map.of("appkey", appKey, "text", text, "voice", "xiaoyun",
-                            "format", "mp3", "sample_rate", FfmpegPcmConverter.RATE))
+                    .body(Map.of("appkey", appKey, "text", text, "voice", voice,
+                            "speech_rate", speechRate, "format", "mp3", "sample_rate", FfmpegPcmConverter.RATE))
                     .retrieve().toEntity(byte[].class);
             byte[] audio = response.getBody();
             MediaType type = response.getHeaders().getContentType();

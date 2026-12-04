@@ -128,10 +128,18 @@ public class VoiceService {
     }
 
     public byte[] speak(String text) {
+        return speak(text, "xiaoyun", 0);
+    }
+
+    public byte[] speak(String text, String voice, Integer speechRate) {
         if (text == null || text.isBlank() || text.length() > 1000) {
             throw invalid("请输入 1 至 1000 字的播报内容");
         }
-        return speech.speak(text.strip());
+        String selectedVoice = Objects.toString(voice, "xiaoyun").strip();
+        if (!selectedVoice.matches("[A-Za-z0-9_-]{1,64}")) throw invalid("语音标识不合法");
+        int rate = speechRate == null ? 0 : speechRate;
+        if (rate < -500 || rate > 500) throw invalid("语速范围为 -500 至 500");
+        return speech.speak(text.strip(), selectedVoice, rate);
     }
 
     private Path filePath(VoiceAssetMapper.Asset asset) {

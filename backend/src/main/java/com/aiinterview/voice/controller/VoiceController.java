@@ -15,7 +15,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RestController
 @RequestMapping("/api/voice")
 class VoiceController {
-    record SpeechText(String text) {}
+    record SpeechText(String text, String voice, Integer speechRate) {}
 
     private final VoiceService voice;
     private final CurrentUser user;
@@ -53,6 +53,6 @@ class VoiceController {
     ResponseEntity<byte[]> speak(@RequestBody SpeechText input, HttpServletRequest request, HttpServletResponse response) {
         user.requireId(request, response);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType("audio/mpeg"))
-                .cacheControl(CacheControl.noStore()).body(voice.speak(input.text()));
+                .cacheControl(CacheControl.noStore()).body(voice.speak(input.text(), input.voice(), input.speechRate()));
     }
 }

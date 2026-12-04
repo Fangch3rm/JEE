@@ -33,6 +33,32 @@ public final class Requests {
       @Size(max = 500) String sourceNote,
       @NotNull Boolean enabled) {}
 
+  public record KnowledgeChunkInput(
+      @NotNull @Positive Long jobId,
+      @NotNull @Positive Long categoryId,
+      @NotBlank @Size(max = 160) String title,
+      @NotBlank @Size(max = 6000) String content,
+      @Size(max = 500) String tags,
+      @Size(max = 500) String sourceNote,
+      @Min(0) @Max(9999) int sortOrder,
+      @NotNull Boolean enabled) {}
+
+  /** Rich fields from the structured question-bank bundle; kept server-side for scoring and follow-ups. */
+  public record QuestionMetadataInput(
+      @NotNull @Positive Long questionId,
+      @NotBlank @Size(max = 80) String externalId,
+      @NotBlank @Size(max = 80) String questionType,
+      @NotBlank @Size(max = 30000) String answerGuide,
+      @NotBlank @Size(max = 30000) String scoringPoints,
+      @NotBlank @Size(max = 20000) String followUpTemplates,
+      @Size(max = 1000) String resumeVariables,
+      @Size(max = 1000) String topicTags,
+      @NotBlank @Size(max = 20000) String sourceRefs,
+      @Size(max = 120) String contentNature,
+      @Size(max = 300) String answerNature,
+      @Size(max = 300) String evaluationNature,
+      @NotNull Boolean enabled) {}
+
   public record StageInput(
       @Min(1) @Max(50) int sortOrder,
       @NotBlank @Size(max = 80) String title,

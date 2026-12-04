@@ -34,8 +34,10 @@ public final class InterviewSession {
     public UUID id;
     public String studentId;
     public Long roleId;
+    public String resumeId;
     public String projectId;
     public InterviewCatalog.Role roleSnapshot;
+    public InterviewCatalog.ConfirmedResume resumeSnapshot;
     public InterviewCatalog.ConfirmedProject projectSnapshot;
     public long createdAt;
     public long endedAt;

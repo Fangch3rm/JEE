@@ -19,5 +19,8 @@ export function createFormalApi() {
     retry: (id, turn) => post(`/${id}/turns/${turn}/retry`, undefined, 370000),
     skipFollowUp: (id, turn) => post(`/${id}/turns/${turn}/skip-follow-up`),
     end: (id, reason) => post(`/${id}/end`, { reason }),
+    voiceStatus: () => moduleRequest('GET', '/voice/status'),
+    speak: (text, voice, speechRate) => moduleRequest('POST', '/voice/speech', { text, voice, speechRate },
+      { responseType: 'blob', timeout: 75000 }),
   }
 }

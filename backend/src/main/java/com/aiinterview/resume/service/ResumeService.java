@@ -174,6 +174,12 @@ public class ResumeService {
                 .eq("confirm_status", "CONFIRMED").orderByDesc("confirmed_at", "id"));
         return owned.stream().flatMap(resume -> projectList(resume.id).stream()).toList();
     }
+    List<ResumeViews.Summary> confirmedResumes() {
+        String owner = access.requireStudent().id();
+        return resumes.selectList(new QueryWrapper<Resume>().eq("user_id", owner).isNull("deleted_at")
+                .eq("confirm_status", "CONFIRMED").orderByDesc("confirmed_at", "id"))
+                .stream().map(this::summary).toList();
+    }
     public ResumeViews.SelectedProject select(String id,ResumeRequests.Selection request) {
         ResumeViews.Project project=confirmedProject(id,request.projectId());
         if(project.version()!=request.version()) throw BusinessException.conflict("VERSION_CONFLICT","确认版本已变化，请重新选择");

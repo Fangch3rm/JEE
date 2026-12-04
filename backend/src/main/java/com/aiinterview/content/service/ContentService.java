@@ -10,12 +10,16 @@ import com.aiinterview.content.entity.Category;
 import com.aiinterview.content.entity.Demo;
 import com.aiinterview.content.entity.DemoStage;
 import com.aiinterview.content.entity.Job;
+import com.aiinterview.content.entity.KnowledgeChunk;
 import com.aiinterview.content.entity.Question;
+import com.aiinterview.content.entity.QuestionMetadata;
 import com.aiinterview.content.mapper.CategoryMapper;
 import com.aiinterview.content.mapper.DemoMapper;
 import com.aiinterview.content.mapper.DemoStageMapper;
 import com.aiinterview.content.mapper.JobMapper;
+import com.aiinterview.content.mapper.KnowledgeChunkMapper;
 import com.aiinterview.content.mapper.QuestionMapper;
+import com.aiinterview.content.mapper.QuestionMetadataMapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import java.time.LocalDateTime;
@@ -29,14 +33,19 @@ public class ContentService {
   private final JobMapper jobs;
   private final CategoryMapper categories;
   private final QuestionMapper questions;
+  private final KnowledgeChunkMapper knowledge;
+  private final QuestionMetadataMapper metadata;
   private final DemoMapper demos;
   private final DemoStageMapper stages;
 
   public ContentService(
-      JobMapper j, CategoryMapper c, QuestionMapper q, DemoMapper d, DemoStageMapper s) {
+      JobMapper j, CategoryMapper c, QuestionMapper q, KnowledgeChunkMapper k, QuestionMetadataMapper m,
+      DemoMapper d, DemoStageMapper s) {
     jobs = j;
     categories = c;
     questions = q;
+    knowledge = k;
+    metadata = m;
     demos = d;
     stages = s;
   }
@@ -272,6 +281,75 @@ public class ContentService {
     return q;
   }
 
+  @Transactional
+  public KnowledgeChunk createKnowledgeChunk(KnowledgeChunkInput r) {
+    getJob(r.jobId(), false);
+    var category = getCategory(r.categoryId(), false);
+    if (!Objects.equals(category.getJobId(), r.jobId())) throw BusinessException.invalid("知识片段的分类与岗位不匹配");
+    var chunk = new KnowledgeChunk();
+    chunk.setJobId(r.jobId());
+    chunk.setCategoryId(r.categoryId());
+    chunk.setTitle(r.title().trim());
+    chunk.setContent(r.content().trim());
+    chunk.setTags(r.tags() == null ? "" : r.tags().trim());
+    chunk.setSourceNote(r.sourceNote() == null ? "" : r.sourceNote().trim());
+    chunk.setSortOrder(r.sortOrder());
+    chunk.setEnabled(r.enabled());
+    chunk.setCreatedAt(LocalDateTime.now());
+    chunk.setUpdatedAt(chunk.getCreatedAt());
+    knowledge.insert(chunk);
+    return chunk;
+  }
+
+  @Transactional
+  public QuestionMetadata createQuestionMetadata(QuestionMetadataInput r) {
+    var question = getQuestion(r.questionId(), false);
+    var row = new QuestionMetadata();
+    row.setQuestionId(question.getId());
+    row.setExternalId(r.externalId().trim());
+    row.setQuestionType(r.questionType().trim());
+    row.setAnswerGuide(r.answerGuide().trim());
+    row.setScoringPoints(r.scoringPoints().trim());
+    row.setFollowUpTemplates(r.followUpTemplates().trim());
+    row.setResumeVariables(r.resumeVariables() == null ? "" : r.resumeVariables().trim());
+    row.setTopicTags(r.topicTags() == null ? "" : r.topicTags().trim());
+    row.setSourceRefs(r.sourceRefs().trim());
+    row.setContentNature(r.contentNature() == null ? "" : r.contentNature().trim());
+    row.setAnswerNature(r.answerNature() == null ? "" : r.answerNature().trim());
+    row.setEvaluationNature(r.evaluationNature() == null ? "" : r.evaluationNature().trim());
+    row.setEnabled(r.enabled());
+    row.setCreatedAt(LocalDateTime.now());
+    row.setUpdatedAt(row.getCreatedAt());
+    metadata.insert(row);
+    return row;
+  }
+
+  public QuestionMetadata questionMetadata(long questionId) {
+    return metadata.selectOne(new QueryWrapper<QuestionMetadata>().eq("question_id", questionId));
+  }
+
+  public List<QuestionMetadata> activeQuestionMetadata(long jobId, String questionType) {
+    getJob(jobId, true);
+    var questionIds = questions.selectList(new QueryWrapper<Question>()
+            .eq("job_id", jobId).eq("enabled", true)
+            .inSql("category_id", "SELECT id FROM content_category WHERE enabled=TRUE")
+            .orderByAsc("id"))
+        .stream().map(Question::getId).toList();
+    if (questionIds.isEmpty()) return List.of();
+    return metadata.selectList(new QueryWrapper<QuestionMetadata>()
+            .in("question_id", questionIds).eq("question_type", questionType).eq("enabled", true)
+            .orderByAsc("id"));
+  }
+
+  /** Topic-scoped retrieval for question grounding; never expose these scoring aids before an answer. */
+  public List<KnowledgeChunk> activeKnowledge(long jobId, long categoryId, int limit) {
+    if (limit < 1 || limit > 10) throw BusinessException.invalid("知识检索数量范围为1至10");
+    var category = getCategory(categoryId, true);
+    if (!Objects.equals(category.getJobId(), jobId)) throw BusinessException.invalid("知识点不属于所选岗位");
+    return knowledge.selectList(new QueryWrapper<KnowledgeChunk>().eq("job_id", jobId).eq("category_id", categoryId)
+            .eq("enabled", true).orderByAsc("sort_order", "id").last("LIMIT " + limit));
+  }
+
   private Demo findDemo(long id, boolean pub) {
     var d = demos.selectById(id);
     if (d == null) throw BusinessException.missing();
@@ -404,7 +482,7 @@ public class ContentService {
   public List<TrainingOption> trainingOptions() {
     return List.of(
         new TrainingOption(
-            "FORMAL", "正式模拟", "限时语音作答，使用已确认项目，保留首次回答，结束后反馈", "/formal", true, true),
+            "FORMAL", "正式模拟", "限时语音作答，结合已确认简历与岗位技术题，保留首次回答，结束后反馈", "/formal", true, true),
         new TrainingOption(
             "NORMAL", "普通训练", "文字或语音问答，支持暂停、重答和即时反馈", "/training", false, false),
         new TrainingOption("SPECIAL", "专项训练", "按知识点或弱项开展针对性练习", "/practice", false, false),
