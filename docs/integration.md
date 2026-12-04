@@ -4,9 +4,9 @@
 
 ## 数据库与首次演示
 
-- 新库按顺序执行 `backend/db/mysql/001_schema.sql` 至 `007_report.sql`。已有基础表的库先确认 `003_resume_soft_delete.sql` 已执行，再执行尚未应用的迁移。数据库默认字符集和排序规则使用 `utf8mb4` / `utf8mb4_0900_ai_ci`，与 `001` 中用户主键的外键规则一致。
-- 本地 H2 验收自动导入题库。MySQL 模式由管理员在 `#/admin/content` 创建内容或导入[教学样例](../backend/src/main/resources/teaching/content-samples.json)。导入新增带「测试」标记的岗位，启用其分类和题目，示范保留草稿。同名岗位跳过。这套测试题每个分类有两道题，可验证同类复练。评价规则默认使用五维权重。管理员可按训练模式发布规则，新规则作用于之后生成的报告。
-- 学生使用同一个入口登录：先在 `#/demos` 观看示范，在 `#/training` 选题、作答并结束，然后从 `#/reports` 查看报告和发起专项复练。在 `#/resumes` 确认本人的简历项目后可进入 `#/formal`。正式模拟只接受录音，不提供文字替代；每次提交的首份录音不会被覆盖。
+- 新库按顺序执行 `backend/db/mysql/001_schema.sql` 至 `010_question_bank_metadata.sql`。已有基础表的库先确认 `003_resume_soft_delete.sql` 已执行，再执行尚未应用的迁移；已经运行到 `009` 的库应单独审核并执行 `010`。数据库默认字符集和排序规则使用 `utf8mb4` / `utf8mb4_0900_ai_ci`，与 `001` 中用户主键的外键规则一致。
+- 本地 H2 验收自动导入题库并发布四份虚构教学示范。MySQL 模式由管理员在 `#/admin/content` 创建内容或导入[教学样例](../backend/src/main/resources/teaching/content-samples.json)。导入新增带「测试」标记的 Java 后端、Web 前端、软件测试和网络工程岗位，启用其专题、题目和岗位知识片段，并发布配有示范回答、回答结构与原因的典型示范；管理员可撤回或编辑。同名岗位跳过且不覆盖已有内容。每个岗位提供 5–6 道首批题目，技术追问会按专题检索知识片段；评价规则默认使用五维权重。管理员可按训练模式发布规则，新规则作用于之后生成的报告。
+- 学生使用同一个入口登录：先在 `#/demos` 观看示范，在 `#/training` 选题、作答并结束，然后从 `#/reports` 查看报告和发起专项复练。在 `#/resumes` 确认本人的简历后可进入 `#/formal`。正式模拟以语音作答，面试官语音可用时默认语音提问并提供字幕开关；项目追问优先从岗位题库保存的项目模板中选择，并把模板的考察目的和评价依据保存为该追问的评分依据；每次提交的首份录音不会被覆盖。
 
 ## 可选外部服务
 
@@ -16,21 +16,28 @@
 | --- | --- |
 | `TRAINING_SPEECH_PROVIDER=isi` | 选择阿里云语音服务，未选择时普通文字训练仍可用 |
 | `TRAINING_ISI_ACCESS_KEY_ID`、`TRAINING_ISI_ACCESS_KEY_SECRET`、`TRAINING_ISI_APP_KEY` | 已有的阿里云语音凭据 |
-| `TRAINING_ISI_REGION`、`TRAINING_FFMPEG_PATH` | 默认 `cn-shanghai`；FFmpeg 默认从 `PATH` 查找，也可传绝对路径 |
+| `TRAINING_ISI_REGION`、`TRAINING_FFMPEG_PATH` | 默认 `cn-shanghai`；浏览器录音 WAV 可直接处理，不需要 FFmpeg；其他压缩音频格式需要 FFmpeg，可从 `PATH` 查找或指定绝对路径 |
 | `TRAINING_AUDIO_DIR` | 可选，普通训练音频默认在私有存储目录的 `training-audio` 下 |
 | `INTERVIEW_AI_KEY`、`INTERVIEW_AI_URL`、`INTERVIEW_AI_MODEL` | 正式模拟真实 DeepSeek；默认接口路径 `/chat/completions`，默认模型 `deepseek-chat` |
 | `APP_EVALUATION_AI_ENABLED`、`APP_EVALUATION_AI_BASE_URL`、`APP_EVALUATION_AI_API_KEY`、`APP_EVALUATION_AI_MODEL` | 可选的报告 AI 评价，不配置或调用失败时使用规则评分 |
 
 正式模拟需要语音转写和真实模型同时可用；任一未配置时页面提示，服务调用失败时可重试。启用外部服务后，语音转写将处理录音，项目问答只传岗位描述、已确认的项目业务内容和当前项目回答，不传简历文件或账号信息。启用外部报告评分会额外提交相应的题目、参考要点和作答文本。
 
+## 正式模拟答题节奏分析
+
+正式模拟的浏览器录音会转换为 16 kHz 单声道 PCM WAV。转写成功后，系统在本地基于音量活动和转写文本生成逐题节奏信息：题目展示至开始有效表达的时间、录音时长、有效表达时长、超过 1.5 秒的中段长停顿、填充表达次数及单独的节奏分数和建议。该分数不并入知识内容总分，避免录音设备和环境对内容评价造成影响。
+
+节奏分析不识别或推断语调、情绪、口音、身份和心理状态；对非标准 WAV 或未检测到稳定人声的录音，会显示不可分析，但仍保留原有转写和内容评价流程。
+
 ## 模块接口
 
 | 入口 | 行为 |
 | --- | --- |
 | `/api/content`、`/api/admin/content` | 已登录用户浏览启用的岗位、题目与已发布示范；管理员管理公共内容 |
-| `POST /api/admin/content/teaching-content` | 管理员显式安装内置测试题库，无请求体；返回新增的岗位、分类、题目、示范草稿和跳过岗位数 |
+| `POST /api/admin/content/teaching-content` | 管理员显式安装内置测试题库，无请求体；返回新增的岗位、分类、题目、已发布示范数和跳过岗位数 |
+| `POST /api/admin/content/core-question-bank` | 管理员导入四岗位结构化核心题库；保存题目、知识片段、评分元数据、追问模板和资料来源 |
 | `/api/training`、`/api/voice` | 普通/专项训练及私有音频；选题使用数值 `roleId`（内容岗位 ID）、`questionIds`，只接受服务器校验的启用题 |
-| `/api/formal-interviews` | 正式模拟选项、开始/停止录音、上传、重试、结束；创建只收 `roleId` 和 `projectId` |
+| `/api/formal-interviews` | 正式模拟选项、开始/停止录音、上传、重试、结束；创建只收 `roleId` 和已确认的 `resumeId`，候选人接口不暴露内部阶段或追问标记 |
 | `/api/reports/history`、`/api/reports/sessions/{id}` | 分页历史与报告详情，仅学生本人；结束后后台生成，可 `POST /api/reports/sessions/{id}/generate` 补生成或重试 |
 | `POST /api/reports/sessions/{id}/retrain` | 请求体为该报告的 `{ "answerId": "…" }`；创建同类别专项训练，返回 `targetSessionId`，原题停用也不影响既有报告 |
 | `/api/admin/evaluation-rules` | 规则新建、编辑、启停和发布；管理员无权查看学生报告或录音 |

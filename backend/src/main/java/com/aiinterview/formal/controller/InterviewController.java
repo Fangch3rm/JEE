@@ -35,28 +35,28 @@ final class InterviewController {
 
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
-    InterviewService.View create(HttpServletRequest request, @RequestBody StartInterview body) {
-        return service.create(student(request), body.roleId(), body.projectId());
+    InterviewService.CandidateView create(HttpServletRequest request, @RequestBody StartInterview body) {
+        return candidate(service.create(student(request), body.roleId(), body.projectId()));
     }
 
     @GetMapping("/{id}")
-    InterviewService.View get(HttpServletRequest request, @PathVariable UUID id) {
-        return service.get(student(request), id);
+    InterviewService.CandidateView get(HttpServletRequest request, @PathVariable UUID id) {
+        return candidate(service.get(student(request), id));
     }
 
     @PostMapping("/{id}/turns/{turnId}/start")
-    InterviewService.View start(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId) {
-        return service.start(student(request), id, turnId);
+    InterviewService.CandidateView start(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId) {
+        return candidate(service.start(student(request), id, turnId));
     }
 
     @PostMapping("/{id}/turns/{turnId}/stop")
-    InterviewService.View stop(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId,
+    InterviewService.CandidateView stop(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId,
                                @RequestParam(defaultValue = "false") boolean finish) {
-        return service.stop(student(request), id, turnId, finish);
+        return candidate(service.stop(student(request), id, turnId, finish));
     }
 
     @PostMapping(path = "/{id}/turns/{turnId}/audio", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    InterviewService.View submit(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId,
+    InterviewService.CandidateView submit(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId,
                                  @RequestPart("audio") MultipartFile file) throws IOException {
         String owner = student(request);
         if (file.isEmpty() || file.getSize() > InterviewRecords.Audio.MAX_BYTES) {
@@ -68,22 +68,26 @@ final class InterviewController {
         if (!audioSignature(type, bytes)) {
             throw InterviewProblem.badRequest("录音格式须为 WebM、Ogg、MP4 或 WAV");
         }
-        return service.submit(owner, id, turnId, new InterviewRecords.Audio(type, bytes));
+        return candidate(service.submit(owner, id, turnId, new InterviewRecords.Audio(type, bytes)));
     }
 
     @PostMapping("/{id}/turns/{turnId}/retry")
-    InterviewService.View retry(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId) {
-        return service.retry(student(request), id, turnId);
+    InterviewService.CandidateView retry(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId) {
+        return candidate(service.retry(student(request), id, turnId));
     }
 
     @PostMapping("/{id}/turns/{turnId}/skip-follow-up")
-    InterviewService.View skip(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId) {
-        return service.completeFollowUp(student(request), id, turnId, Optional.empty());
+    InterviewService.CandidateView skip(HttpServletRequest request, @PathVariable UUID id, @PathVariable UUID turnId) {
+        return candidate(service.completeFollowUp(student(request), id, turnId, Optional.empty()));
     }
 
     @PostMapping(path = "/{id}/end", consumes = MediaType.APPLICATION_JSON_VALUE)
-    InterviewService.View end(HttpServletRequest request, @PathVariable UUID id, @RequestBody FinishInterview body) {
-        return service.end(student(request), id, body.reason());
+    InterviewService.CandidateView end(HttpServletRequest request, @PathVariable UUID id, @RequestBody FinishInterview body) {
+        return candidate(service.end(student(request), id, body.reason()));
+    }
+
+    private InterviewService.CandidateView candidate(InterviewService.View session) {
+        return service.candidateView(session);
     }
 
     private String student(HttpServletRequest request) {

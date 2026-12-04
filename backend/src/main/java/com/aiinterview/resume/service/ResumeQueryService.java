@@ -15,4 +15,6 @@ public class ResumeQueryService {
     public ResumeViews.Project getConfirmedProject(String resumeId,String projectId) { return resumes.confirmedProject(resumeId,projectId); }
     public ResumeViews.Project getConfirmedProject(String projectId) { return resumes.projectDetail(projectId); }
     public List<ResumeViews.Project> listConfirmedProjects() { return resumes.confirmedProjects(); }
+    public List<ResumeViews.Summary> listConfirmedResumes() { return resumes.confirmedResumes(); }
+    public List<ResumeViews.Project> listConfirmedProjects(String resumeId) { return resumes.projectList(resumeId); }
 }

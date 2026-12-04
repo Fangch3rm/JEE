@@ -43,7 +43,8 @@ public class ReportInputFacade {
             };
             answers.add(new ReportInput.Answer(turn.turnId().toString(), turn.questionId(), turn.categoryId(), turn.topic(),
                     turn.stage().name(), turn.followUp(), answers.size(), 1, turn.question(), turn.referencePoints(),
-                    turn.transcript(), turn.audioAvailable() ? turn.turnId().toString() : null, turn.usedMillis(), turn.timedOut(), status));
+                    turn.transcript(), turn.audioAvailable() ? turn.turnId().toString() : null, turn.usedMillis(), turn.timedOut(), status,
+                    turn.rhythm()));
         }
         return new ReportInput(session.id().toString(), session.mode(), session.roleId(), session.projectId(), session.createdAt(),
                 session.endedAt(), elapsed, session.reason().name(), session.totalQuestions(), answers);

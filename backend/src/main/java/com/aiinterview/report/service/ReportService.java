@@ -3,6 +3,7 @@ package com.aiinterview.report.service;
 import com.aiinterview.common.BusinessException;
 import com.aiinterview.common.JsonCodec;
 import com.aiinterview.common.PageResult;
+import com.aiinterview.formal.domain.SpeechRhythm;
 import com.aiinterview.report.domain.ReportInput;
 import com.aiinterview.report.domain.SessionCompleted;
 import com.aiinterview.report.integration.AiEvaluationClient;
@@ -32,7 +33,7 @@ public class ReportService {
     public record Summary(Integer totalScore, JsonNode dimensionScores, String summary, String weaknessTags, String suggestions, int answeredCount) {}
     public record AnswerView(String id, String sourceId, Long questionId, Long categoryId, String topic, String stage, boolean followUp,
                              int position, int round, String question, List<String> referencePoints, String text, String audioId,
-                             long effectiveMs, boolean timedOut, String status, EvaluationResult evaluation) {}
+                             long effectiveMs, boolean timedOut, String status, SpeechRhythm rhythm, EvaluationResult evaluation) {}
     public record RetrainLink(String id, String answerId, String targetSessionId, long createdAt) {}
     public record Detail(String id, String sessionId, String mode, Long roleId, String projectId, long createdAt, long endedAt,
                          long effectiveMs, String endReason, int questionCount, String status, long generatedAt, Summary summary,
@@ -171,6 +172,6 @@ public class ReportService {
         var answer = item.answer();
         return new AnswerView(item.id(), answer.id(), answer.questionId(), answer.categoryId(), answer.topic(), answer.stage(),
                 answer.followUp(), answer.position(), answer.round(), answer.question(), answer.answered() ? answer.referencePoints() : List.of(),
-                answer.text(), answer.audioId(), answer.effectiveMs(), answer.timedOut(), answer.status(), item.score());
+                answer.text(), answer.audioId(), answer.effectiveMs(), answer.timedOut(), answer.status(), answer.rhythm(), item.score());
     }
 }

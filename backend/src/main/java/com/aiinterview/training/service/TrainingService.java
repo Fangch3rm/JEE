@@ -106,12 +106,12 @@ public class TrainingService {
             var points = question.points().stream().map(QuestionBank.Point::text).toList();
             if (attempts.isEmpty()) {
                 items.add(new ReportInput.Answer(null, question.id(), question.categoryId(), question.topic(), "TECHNICAL",
-                        false, position, 0, question.prompt(), points, null, null, 0, false, "NO_ANSWER"));
+                        false, position, 0, question.prompt(), points, null, null, 0, false, "NO_ANSWER", null));
             }
             for (var attempt : attempts) {
                 items.add(new ReportInput.Answer(attempt.id, question.id(), question.categoryId(), question.topic(), "TECHNICAL",
                         false, position, attempt.roundNumber, question.prompt(), points, attempt.answerText, attempt.audioId,
-                        attempt.effectiveMs, false, attempt.answerText.isBlank() ? "AUDIO_ONLY" : "ANSWERED"));
+                        attempt.effectiveMs, false, attempt.answerText.isBlank() ? "AUDIO_ONLY" : "ANSWERED", null));
             }
         }
         long answered = rows.stream().filter(row -> !row.answerText.isBlank()).map(row -> row.position).distinct().count();

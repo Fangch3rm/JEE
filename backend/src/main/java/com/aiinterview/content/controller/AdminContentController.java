@@ -28,6 +28,11 @@ public class AdminContentController {
     return ApiResponse.ok(teaching.install());
   }
 
+  @PostMapping("/core-question-bank")
+  public ApiResponse<TeachingContentService.CoreImportResult> installCoreQuestionBank() {
+    return ApiResponse.ok(teaching.installCoreBank());
+  }
+
   @GetMapping("/jobs")
   public Object jobs(
       @RequestParam(defaultValue = "1") int page,
